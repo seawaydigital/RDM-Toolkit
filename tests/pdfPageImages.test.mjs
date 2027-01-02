@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { listPageImages, resolvePageImage, toRgba } from '../src/utils/pdfPageImages.js';
+import { assertFullyDrawn, hasUndrawnContent, listPageImages, resolvePageImage, toRgba } from '../src/utils/pdfPageImages.js';
 
 // 1×1 transparent PNG, drawn on every page so pdf.js stores it document-wide.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -45,4 +45,12 @@ test('the tools use the operators pdf.js still has', () => {
   for (const tool of ['CompressPDF', 'ExtractImagesFromPDF']) {
     assert.doesNotMatch(readFileSync(`src/tools/pdf/${tool}.jsx`, 'utf8'), /paintJpegImageXObject|\bobjs\.get\(/, tool);
   }
+});
+
+test('a page with a picture or font that failed is refused, not saved with a hole', () => {
+  const page = (objs, commonObjs = []) => ({ pageNumber: 3, objs: new Map(objs), commonObjs: new Map(commonObjs) });
+  assert.equal(hasUndrawnContent(page([['img_p0_1', { width: 1 }]], [['g_f1', {}]])), false);
+  assert.equal(hasUndrawnContent(page([['img_p0_1', null]])), true);
+  assert.equal(hasUndrawnContent(page([], [['g_f1', 'Error during font loading']])), true);
+  assert.throws(() => assertFullyDrawn(page([['img_p0_1', null]])), (e) => /page 3/.test(e.userMessage));
 });

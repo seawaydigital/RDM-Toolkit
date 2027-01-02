@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { PDFDocument, PDFName, PDFDict, PDFRawStream, PDFArray, PDFNumber } from '@cantoo/pdf-lib';
 import { OPS } from 'pdfjs-dist';
 import InfoCard from '../../components/ui/InfoCard';
-import { listPageImages } from '../../utils/pdfPageImages';
+import { assertFullyDrawn, listPageImages } from '../../utils/pdfPageImages';
 import DropZone from '../../components/ui/DropZone';
 import ResultPanel from '../../components/ui/ResultPanel';
 import ErrorCard from '../../components/ui/ErrorCard';
@@ -140,6 +140,7 @@ async function compressViaRaster(pdfJsDoc, { dpi, jpegQuality, onProgress }) {
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport }).promise;
+    assertFullyDrawn(page);
 
     const blob = await new Promise(resolve =>
       canvas.toBlob(resolve, 'image/jpeg', jpegQuality)
@@ -751,8 +752,8 @@ export default function CompressPDF({ tool, navigateTo }) {
         destroyPdfDocument(pdfJsDoc);
       }
     } catch (e) {
-      console.error('Aggressive compression failed:', e);
-      setError('Something went wrong while compressing. Please try again.');
+      if (!e?.userMessage) console.error('Aggressive compression failed:', e);
+      setError(e?.userMessage || 'Something went wrong while compressing. Please try again.');
     } finally {
       setCompressingKey(null);
       setBusyMsg('');

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
 import InfoCard from '../../components/ui/InfoCard';
+import { assertFullyDrawn } from '../../utils/pdfPageImages';
 import ToggleGroup from '../../components/ui/ToggleGroup';
 import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
@@ -107,6 +108,7 @@ export default function PDFToImages({ tool, navigateTo }) {
         }
 
         await page.render({ canvasContext: ctx, viewport }).promise;
+        assertFullyDrawn(page);
 
         const blob = await new Promise(resolve => {
           if (format === 'jpg') {
@@ -148,8 +150,8 @@ export default function PDFToImages({ tool, navigateTo }) {
       }
       announce(`Converted ${pageCount} page${pageCount !== 1 ? 's' : ''}. The downloads are below.`);
     } catch (e) {
-      console.error('[PDFToImages]', e);
-      setError('Something went wrong while converting pages to images. Please try again.');
+      if (!e?.userMessage) console.error('[PDFToImages]', e);
+      setError(e?.userMessage || 'Something went wrong while converting pages to images. Please try again.');
     } finally {
       setLoading(false);
     }

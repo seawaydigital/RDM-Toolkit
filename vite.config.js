@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import {
   LICENCES_FILE,
   SERVED_BUILD_PACKAGES,
@@ -12,6 +12,7 @@ import {
   workboxPackagesIn,
 } from './scripts/third-party-licenses.mjs';
 import { NAVIGATE_FALLBACK_DENYLIST } from './scripts/sw-navigation.mjs';
+import { pdfjsAssets } from './scripts/pdfjs-assets.mjs';
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -187,6 +188,26 @@ const thirdPartyLicenses = () => ({
   },
 });
 
+// The decoders, character maps and fonts PDF.js loads while it reads a file.
+// See scripts/pdfjs-assets.mjs for what goes wrong without them.
+const pdfjsRuntimeFiles = () => ({
+  name: 'pdfjs-runtime-files',
+  configureServer(server) {
+    const files = new Map(pdfjsAssets(process.cwd()).map((file) => [`/${file.fileName}`, file]));
+    server.middlewares.use((req, res, next) => {
+      const file = files.get(req.url.split('?')[0]);
+      if (!file) return next();
+      res.setHeader('Content-Type', req.url.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream');
+      return res.end(file.read());
+    });
+  },
+  generateBundle() {
+    for (const file of pdfjsAssets(process.cwd())) {
+      this.emitFile({ type: 'asset', fileName: file.fileName, source: file.read() });
+    }
+  },
+});
+
 // Checks the service worker that vite-plugin-pwa has just written. Each of
 // these is easy to break with an unrelated option change, and none shows up
 // until someone is offline or follows a link to a plain file:
@@ -194,7 +215,9 @@ const thirdPartyLicenses = () => ({
 //   2. the navigation fallback carries the denylist, so plain files such as
 //      /robots.txt open as themselves and not as the app
 //      (scripts/sw-navigation.mjs);
-//   3. every Workbox package inside the worker's runtime is in the licences
+//   3. everything the app loads later (code, styles, fonts, the PDF engine's
+//      worker and data files) is precached, so every tool works offline;
+//   4. every Workbox package inside the worker's runtime is in the licences
 //      file.
 function generatedServiceWorkerProblems() {
   const problems = [];
@@ -207,6 +230,17 @@ function generatedServiceWorkerProblems() {
     if (!sw.includes(String(pattern))) {
       problems.push(`sw.js is missing ${pattern} from its navigation denylist (workbox.navigateFallbackDenylist).`);
     }
+  }
+
+  // The PDF worker (.mjs) was missing from the precache until January 2027, so
+  // every tool that shows PDF pages failed offline.
+  const missing = ['assets', 'pdfjs']
+    .flatMap((dir) => readdirSync(resolve(distDir, dir), { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(distDir, resolve(entry.parentPath, entry.name)).replace(/\\/g, '/'))
+    .filter((file) => !sw.includes(`url:"${file}"`));
+  if (missing.length > 0) {
+    problems.push(`sw.js does not precache ${missing.length} file(s) the app loads, such as ${missing[0]} (workbox.globPatterns), so parts of the site would fail offline.`);
   }
 
   const runtimes = readdirSync(distDir).filter((name) => /^workbox-[\w-]+\.js$/.test(name));
@@ -257,13 +291,14 @@ export default defineConfig({
     previewSecurityHeaders(),
     buildCspTighten(),
     thirdPartyLicenses(),
+    pdfjsRuntimeFiles(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
         // The licences file is the one plain file that is precached: the Terms
         // of use page links to it, and it has to open offline like the rest.
-        globPatterns: ['**/*.{js,css,html,woff,woff2,ttf,ico,png,svg,webp}', LICENCES_FILE],
+        globPatterns: ['**/*.{js,mjs,css,html,woff,woff2,ttf,ico,png,svg,webp,wasm,bcmap,pfb}', LICENCES_FILE],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10 MB (covers pdfjs worker)
         // Without this the worker answers /robots.txt, /sitemap.xml and
         // /.well-known/security.txt with the app. See scripts/sw-navigation.mjs.

@@ -77,13 +77,16 @@ function cleanWhitespace(text, options) {
   return lines.join(lineEnd);
 }
 
-function computeDiffStats(original, cleaned) {
-  const origLines = original.split(/\r?\n/);
-  const cleanLines = cleaned.split(/\r?\n/);
-  const linesChanged = origLines.filter((line, i) => line !== (cleanLines[i] || '')).length;
-  const linesDiff = origLines.length - cleanLines.length;
-  const charsRemoved = original.length - cleaned.length;
-  return { linesChanged, linesRemoved: linesDiff > 0 ? linesDiff : 0, charsRemoved };
+function computeDiffStats(original, cleaned, options) {
+  const count = text => text.split(/\r?\n/).length;
+  // Compared with the blank lines still in place, so that removing one does not
+  // count every line after it as changed.
+  const sameLines = cleanWhitespace(original, { ...options, removeBlankLines: false, collapseBlankLines: false }).split(/\r?\n/);
+  return {
+    linesChanged: original.split(/\r?\n/).filter((line, i) => line !== sameLines[i]).length,
+    linesRemoved: count(original) - count(cleaned),
+    charsRemoved: original.length - cleaned.length,
+  };
 }
 
 export default function WhitespaceCleaner({ tool }) {
@@ -109,7 +112,7 @@ export default function WhitespaceCleaner({ tool }) {
   const handleApply = useCallback(() => {
     const cleaned = cleanWhitespace(inputText, options);
     setOutputText(cleaned);
-    const stats = computeDiffStats(inputText, cleaned);
+    const stats = computeDiffStats(inputText, cleaned, options);
     setDiffStats(stats);
     announce(`Done. ${stats.linesChanged} lines changed.`);
   }, [inputText, options]);

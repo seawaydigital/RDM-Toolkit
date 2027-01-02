@@ -64,3 +64,27 @@ export function toRgba({ data, width, height }) {
   }
   return rgba;
 }
+
+/**
+ * True if pdf.js left a picture or a font out while drawing `page`. Call it
+ * after `page.render()` and before `page.cleanup()`. pdf.js only logs a warning
+ * in that case, so a tool that saves the drawn page would save one with a hole
+ * in it. A failed picture is stored as null and a failed font as an error text.
+ */
+export function hasUndrawnContent(page) {
+  for (const store of [page.objs, page.commonObjs]) {
+    for (const [, data] of store) if (data === null || typeof data === 'string') return true;
+  }
+  return false;
+}
+
+/** Throws a message for the user (`userMessage`) if `page` was not drawn in full. */
+export function assertFullyDrawn(page) {
+  if (!hasUndrawnContent(page)) return;
+  const error = new Error(
+    `Part of page ${page.pageNumber} (a picture or some text) could not be drawn, so it would be missing from the result. `
+    + 'No file was made. Open the PDF in a PDF reader, print it to a new PDF, and use that one here.',
+  );
+  error.userMessage = error.message;
+  throw error;
+}

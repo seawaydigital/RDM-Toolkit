@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
+import { assertFullyDrawn } from '../../utils/pdfPageImages';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -292,6 +293,7 @@ export default function PDFRedaction({ tool, navigateTo }) {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        assertFullyDrawn(page);
 
         ctx.fillStyle = '#000000';
         for (const rect of redactions[pageNum]) {

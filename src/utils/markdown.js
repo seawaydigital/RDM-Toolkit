@@ -13,6 +13,10 @@ export function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+// (address "optional title"). The address may hold one level of brackets, as in
+// https://en.wikipedia.org/wiki/Metadata_(disambiguation).
+const TARGET = String.raw`\(((?:[^()\s]|\([^()\s]*\))+)(?:\s[^)]*)?\)`;
+
 // Code and links are set aside before the emphasis marks are read, so an
 // underscore or asterisk inside either one is left as it is. \u0000 cannot
 // come from a text file the tools accept.
@@ -23,8 +27,8 @@ function renderInline(source) {
     .replace(/\u0000/g, '')
     .replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(`<code>${escapeHtml(code.trim())}</code>`))
     .replace(/\\([\\`*_{}[\]()#+\-.!|~>])/g, (_, char) => keep(escapeHtml(char)))
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, alt, src) => keep(`<img alt="${escapeHtml(alt)}" src="${escapeHtml(src)}"/>`))
-    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, label, href) => `${keep(`<a href="${escapeHtml(href)}">`)}${label}${keep('</a>')}`)
+    .replace(new RegExp(`!\\[([^\\]]*)\\]${TARGET}`, 'g'), (_, alt, src) => keep(`<img alt="${escapeHtml(alt)}" src="${escapeHtml(src)}"/>`))
+    .replace(new RegExp(`\\[([^\\]]+)\\]${TARGET}`, 'g'), (_, label, href) => `${keep(`<a href="${escapeHtml(href)}">`)}${label}${keep('</a>')}`)
     .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(?<![\p{L}\p{N}_])__(.+?)__(?![\p{L}\p{N}_])/gu, '<strong>$1</strong>')

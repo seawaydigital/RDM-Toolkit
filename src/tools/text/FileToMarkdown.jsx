@@ -3,8 +3,7 @@ import { Download } from 'lucide-react';
 import DOMPurify from 'dompurify';
 import { renderMarkdown, sanitizeMarkdownHtml } from '../../utils/markdown';
 import { csvToMarkdown, pdfTextToHtml, rtfToText, simplifyMarkdown, textToHtml } from '../../utils/toMarkdown';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { destroyPdfDocument, loadPdfDocument } from '../../utils/pdfThumbnails';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
 import DropZone from '../../components/ui/DropZone';
@@ -16,8 +15,6 @@ import { buildOutputFilename } from '../../utils/filename';
 import { readTextFile } from '../../utils/csvEncoding';
 import { announce } from '../../utils/announce';
 
-// Configure pdfjs worker
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // Turndown instance — created once outside component
 const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
@@ -101,8 +98,7 @@ async function convertFile(file, mode) {
     const buf = await readFileAs(file, 'arraybuffer');
     let pdfDoc;
     try {
-      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf) });
-      pdfDoc = await loadingTask.promise;
+      pdfDoc = await loadPdfDocument(new Uint8Array(buf));
     } catch (err) {
       const msg = err?.message || '';
       if (msg.toLowerCase().includes('password') || msg.toLowerCase().includes('encrypted')) {
@@ -119,6 +115,7 @@ async function convertFile(file, mode) {
       html += pdfTextToHtml(content.items);
       if (i < pdfDoc.numPages) html += '<hr>';
     }
+    destroyPdfDocument(pdfDoc);
 
     md = htmlToMarkdown(html);
 

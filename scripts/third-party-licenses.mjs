@@ -15,6 +15,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PDFJS_ASSET_LICENCES } from './pdfjs-assets.mjs';
 
 /** Served at the site root. The Terms of use page links to it. */
 export const LICENCES_FILE = 'third-party-licenses.txt';
@@ -68,6 +69,12 @@ export const LICENCE_FALLBACKS = {
     'This package publishes no licence file; its package.json declares the MIT licence. The text is the LICENSE of ' +
     'foliojs/fontkit, the project it is a fork of (commit d65a577).',
 };
+
+/**
+ * Packages that carry other people's work under licences of its own, kept in
+ * sub-folders where licenceFilesIn() does not look. A missing file fails the build.
+ */
+export const BUNDLED_LICENCES = { 'pdfjs-dist': PDFJS_ASSET_LICENCES };
 
 const FALLBACK_DIR = 'scripts/licence-fallbacks';
 
@@ -161,6 +168,7 @@ export function collectLicences({
   root,
   servedBuildPackages = SERVED_BUILD_PACKAGES,
   fallbacks = LICENCE_FALLBACKS,
+  bundledLicences = BUNDLED_LICENCES,
 }) {
   const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
   const problems = [];
@@ -173,10 +181,11 @@ export function collectLicences({
     const dir = join(root, pkg.path);
     let files;
     try {
-      files = licenceFilesIn(dir).map((name) => ({ name, text: readLicenceText(join(dir, name)) }));
+      const bundled = Object.hasOwn(bundledLicences, pkg.name) ? bundledLicences[pkg.name] : [];
+      files = [...licenceFilesIn(dir), ...bundled].map((name) => ({ name, text: readLicenceText(join(dir, name)) }));
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      problems.push(`${id} is not installed (${pkg.path} is missing). Run npm ci.`);
+      problems.push(`${id} is not installed, or a licence file it should hold is gone (${error.path ?? pkg.path}). Run npm ci.`);
       continue;
     }
 

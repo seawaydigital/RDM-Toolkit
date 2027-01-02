@@ -54,3 +54,8 @@ test('odd input finishes and loses nothing', () => {
   }
   assert.match(html('1. a\n   more\n# h'), /a\nmore/);
 });
+
+test('a link address may contain brackets and be followed by a title', () => {
+  assert.equal(html('([FAIR](https://example.org/FAIR_(data)))'), '<p>(<a href="https://example.org/FAIR_(data)">FAIR</a>)</p>');
+  assert.equal(html('[a](https://example.org "Title") (b)'), '<p><a href="https://example.org">a</a> (b)</p>');
+});

@@ -60,7 +60,16 @@ export async function renderAllThumbnails(pdfJsDoc, onEachRendered) {
  * Load a PDF from bytes and return the pdfjs document.
  */
 export async function loadPdfDocument(bytes) {
-  const loadingTask = pdfjsLib.getDocument({ data: bytes });
+  // Scan decoders, character maps and symbol fonts, served with the site
+  // (scripts/pdfjs-assets.mjs). Without them scans and some text come out blank.
+  const files = `${import.meta.env.BASE_URL}pdfjs/${pdfjsLib.version}/`;
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes,
+    wasmUrl: `${files}wasm/`,
+    cMapUrl: `${files}cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${files}standard_fonts/`,
+  });
   return await loadingTask.promise;
 }
 

@@ -154,7 +154,7 @@ export default function HowItWorks({ toolId }) {
                 <li>Click the <strong>Network</strong> tab at the top of the panel that opens.</li>
                 <li>Click the clear button to empty the request list.</li>
                 <li>Now use the tool as you normally would.</li>
-                <li>The Network tab stays empty. Every network request your browser makes would show up here — and there are none.</li>
+                <li>Look at what appears. You may see parts of this site being loaded, such as the code that opens PDFs. They all come from this site&apos;s own address and only download. If a file of yours were being sent, it would show up here as an upload. None does.</li>
               </ol>
             </div>
           </div>
