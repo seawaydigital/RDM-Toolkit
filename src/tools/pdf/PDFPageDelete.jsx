@@ -11,7 +11,9 @@ import { PDF_VALIDATION, validatePDFHeader } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
 import { renderAllThumbnails, loadPdfDocument, loadPdfLibDocument, pdfHasFormFields, destroyPdfDocument } from '../../utils/pdfThumbnails';
 import { FormFieldsNotice } from '../../components/ui/ToolCaveats';
-import { isolatePageResources, pruneToPageTree, findPagesOutsidePageTree } from '../../utils/pdfPageIsolation';
+import {
+  isolatePageResources, pruneToPageTree, findPagesOutsidePageTree, rewriteForPreview, samePages, PAGE_MISMATCH_MESSAGE,
+} from '../../utils/pdfPageIsolation';
 
 export default function PDFPageDelete({ tool, navigateTo }) {
   const [file, setFile] = useState(null);
@@ -53,18 +55,25 @@ export default function PDFPageDelete({ tool, navigateTo }) {
         return;
       }
 
-      const count = pdfDoc.getPageCount();
-      setFile(selectedFile);
-      setFileBytes(bytesCopy);
-      setPageCount(count);
-
-      // Advisory form-field scan (copies bytes synchronously — safe to run
-      // before the thumbnail render below slices this buffer).
-      pdfHasFormFields(bytesCopy).then(setHasFormFields);
-
+      // Preview and process the same rewritten bytes, so the page shown is the
+      // page that gets removed.
+      const workingBytes = await rewriteForPreview(pdfDoc);
+      const pdfJsDoc = await loadPdfDocument(workingBytes.slice());
+      if (!(await samePages(pdfDoc, pdfJsDoc))) {
+        destroyPdfDocument(pdfJsDoc);
+        setError(PAGE_MISMATCH_MESSAGE);
+        return;
+      }
       if (pdfJsDocRef.current) destroyPdfDocument(pdfJsDocRef.current);
-      const pdfJsDoc = await loadPdfDocument(bytesCopy.slice());
       pdfJsDocRef.current = pdfJsDoc;
+
+      setFile(selectedFile);
+      setFileBytes(workingBytes);
+      setPageCount(pdfDoc.getPageCount());
+
+      // Advisory form-field scan (makes its own copy of the bytes).
+      pdfHasFormFields(workingBytes).then(setHasFormFields);
+
       renderAllThumbnails(pdfJsDoc, (pageNum, dataUrl) => {
         setThumbnails(prev => ({ ...prev, [pageNum]: dataUrl }));
       });
@@ -191,7 +200,7 @@ export default function PDFPageDelete({ tool, navigateTo }) {
   return (
     <div>
       <InfoCard
-        description="Remove unwanted pages from your PDF. Click on page thumbnails to mark them for deletion, then process to create a new PDF without those pages. Your file never leaves your browser."
+        description="Remove unwanted pages from your PDF. Select the pages you want to remove, then create a new PDF without them. Your file never leaves your browser."
       />
 
       {error === '__encrypted__' ? (
@@ -221,8 +230,8 @@ export default function PDFPageDelete({ tool, navigateTo }) {
           </div>
 
           {/* Summary bar */}
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 'var(--space-md)',
+          <div role="status" style={{
+            display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-md)',
             padding: 'var(--space-md)', marginBottom: 'var(--space-md)',
             background: 'var(--bg-secondary)', border: '1px solid var(--border)',
             borderRadius: 'var(--radius-md)', fontSize: 13,
@@ -230,22 +239,22 @@ export default function PDFPageDelete({ tool, navigateTo }) {
             <span style={{ color: 'var(--accent-green)', fontWeight: 600 }}>
               Keeping: {keepCount} page{keepCount !== 1 ? 's' : ''}
             </span>
-            <span style={{ color: 'var(--text-muted)' }}>&middot;</span>
-            <span style={{ color: deleteCount > 0 ? 'var(--accent-red)' : 'var(--text-muted)', fontWeight: 600 }}>
+            <span style={{ color: 'var(--text-muted)' }} aria-hidden="true">&middot;</span>
+            <span style={{ color: deleteCount > 0 ? 'var(--text-danger)' : 'var(--text-muted)', fontWeight: 600 }}>
               Deleting: {deleteCount} page{deleteCount !== 1 ? 's' : ''}
             </span>
             {deletedPages.size >= pageCount - 1 && deletedPages.size > 0 && (
               <>
-                <span style={{ color: 'var(--text-muted)' }}>&middot;</span>
-                <span style={{ fontSize: 11, color: 'var(--accent-red)' }}>
-                  Must keep at least 1 page
+                <span style={{ color: 'var(--text-muted)' }} aria-hidden="true">&middot;</span>
+                <span style={{ fontSize: 12, color: 'var(--text-danger)' }}>
+                  At least one page has to stay
                 </span>
               </>
             )}
           </div>
 
           <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 'var(--space-sm)' }}>
-            Click a page to mark it for deletion. Click again to un-mark it.
+            Select a page to mark it for deletion. Select it again to keep it.
           </p>
 
           {/* Zoom controls */}
@@ -265,11 +274,12 @@ export default function PDFPageDelete({ tool, navigateTo }) {
               const pageNum = i + 1;
               const isDeleted = deletedPages.has(pageNum);
               return (
-                <div
+                <button
+                  type="button"
                   key={pageNum}
+                  aria-pressed={isDeleted}
                   className={`thumbnail-card ${isDeleted ? 'thumbnail-card--selected' : ''}`}
                   style={{
-                    cursor: 'pointer',
                     borderColor: isDeleted ? 'var(--accent-red)' : undefined,
                     boxShadow: isDeleted ? '0 0 0 1px var(--accent-red)' : undefined,
                     position: 'relative',
@@ -279,30 +289,31 @@ export default function PDFPageDelete({ tool, navigateTo }) {
                   {thumbnails[pageNum] ? (
                     <img
                       src={thumbnails[pageNum]}
-                      alt={`Page ${pageNum}`}
+                      alt=""
                       className="thumbnail-image"
                       style={{ opacity: isDeleted ? 0.3 : 1 }}
                     />
                   ) : (
-                    <div className="thumbnail-placeholder" />
+                    <span className="thumbnail-placeholder" />
                   )}
 
                   {/* Red overlay with X for deleted pages */}
                   {isDeleted && (
-                    <div style={{
+                    <span style={{
                       position: 'absolute', inset: 0,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       background: 'rgba(239, 68, 68, 0.15)',
                       borderRadius: 'var(--radius-sm)',
                     }}>
                       <X size={Math.max(24, thumbSize * 0.3)} style={{ color: 'var(--accent-red)', strokeWidth: 3 }} />
-                    </div>
+                    </span>
                   )}
 
-                  <span className="thumbnail-label" style={{ color: isDeleted ? 'var(--accent-red)' : undefined }}>
+                  <span className="thumbnail-label" style={{ color: isDeleted ? 'var(--text-danger)' : undefined }}>
+                    <span className="visually-hidden">Delete page </span>
                     {pageNum}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>

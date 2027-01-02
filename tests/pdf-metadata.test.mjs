@@ -124,3 +124,44 @@ test('a clean embedded photo is left as it was', async () => {
   assert.deepEqual(stripPdfIdentityMetadata(doc), ['Info dictionary']);
   assert.equal(imageStreams(doc)[0], before, 'clean image stream was replaced');
 });
+
+// Saving again in many editors appends to the file instead of rewriting it, and
+// gives the new Info dictionary a new object number. The old one is then
+// reachable by nothing, but pdf-lib writes back every object it holds (C10).
+function appendRevision(bytes) {
+  const original = new TextDecoder('latin1').decode(bytes);
+  const size = Number(original.match(/\/Size (\d+)/)[1]);
+  const root = original.match(/\/Root (\d+ \d+ R)/)[1];
+  const prev = original.match(/startxref\s+(\d+)\s+%%EOF\s*$/)[1];
+  const at = original.length + 1;
+  const pad = (n) => String(n).padStart(10, '0');
+  const added = `\n${size} 0 obj\n<< /Author (SECONDAUTHOR) >>\nendobj\n`;
+  const xrefAt = original.length + added.length;
+  const tail = `xref\n${size} 1\n${pad(at)} 00000 n \ntrailer\n<< /Size ${size + 1} /Root ${root} /Info ${size} 0 R /Prev ${prev} >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  return Uint8Array.from(original + added + tail, (c) => c.charCodeAt(0));
+}
+
+test('an author left over from an earlier saved version is reported and removed', async () => {
+  const first = await PDFDocument.create();
+  first.addPage().drawText('kept text', { x: 40, y: 700 });
+  first.setAuthor('FIRSTAUTHOR');
+  const bytes = appendRevision(await first.save({ useObjectStreams: false }));
+  const hex = (word) => Buffer.from(word, 'utf16le').swap16().toString('hex').toUpperCase();
+  const holds = (data, word) => {
+    const text = new TextDecoder('latin1').decode(data);
+    return text.includes(word) || text.toUpperCase().includes(hex(word));
+  };
+  assert.ok(holds(bytes, 'FIRSTAUTHOR'), 'fixture must hold the old author');
+
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  assert.equal(doc.getAuthor(), 'SECONDAUTHOR');
+  assert.ok(findPdfIdentityCarriers(doc).includes('metadata from an earlier saved version'));
+  const removed = stripPdfIdentityMetadata(doc);
+  assert.ok(removed.includes('metadata from an earlier saved version'), removed.join(', '));
+  const out = await doc.save({ useObjectStreams: false });
+  assert.equal(holds(out, 'FIRSTAUTHOR'), false, 'old author survived');
+  assert.equal(holds(out, 'SECONDAUTHOR'), false);
+  const reloaded = await PDFDocument.load(out, { updateMetadata: false });
+  assert.deepEqual(findPdfIdentityCarriers(reloaded), []);
+  assert.equal(reloaded.getPageCount(), 1);
+});

@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useRef } from 'react';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
 import InfoCard from '../../components/ui/InfoCard';
+import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ErrorCard from '../../components/ui/ErrorCard';
@@ -10,7 +11,9 @@ import { PDF_VALIDATION, validatePDFHeader, formatFileSize } from '../../utils/f
 import { X, ZoomIn, ZoomOut, Download, Plus, Trash2, RotateCcw } from 'lucide-react';
 import { renderAllThumbnails, loadPdfDocument, loadPdfLibDocument, pdfHasFormFields, destroyPdfDocument } from '../../utils/pdfThumbnails';
 import { FormFieldsNotice } from '../../components/ui/ToolCaveats';
-import { isolatePageResources, pruneToPageTree, findPagesOutsidePageTree } from '../../utils/pdfPageIsolation';
+import {
+  isolatePageResources, pruneToPageTree, findPagesOutsidePageTree, rewriteForPreview, samePages, PAGE_MISMATCH_MESSAGE,
+} from '../../utils/pdfPageIsolation';
 
 function parsePageRanges(rangeStr, totalPages) {
   if (!rangeStr.trim()) return { pages: [], error: null };
@@ -117,18 +120,25 @@ export default function SplitPDF({ tool, navigateTo }) {
         return;
       }
 
-      const count = pdfDoc.getPageCount();
-      setFile(selectedFile);
-      setFileBytes(bytesCopy);
-      setPageCount(count);
-
-      // Advisory form-field scan (copies bytes synchronously — safe to run
-      // before the thumbnail render below slices this buffer).
-      pdfHasFormFields(bytesCopy).then(setHasFormFields);
-
+      // Preview and process the same rewritten bytes, so the page shown is the
+      // page that gets split.
+      const workingBytes = await rewriteForPreview(pdfDoc);
+      const pdfJsDoc = await loadPdfDocument(workingBytes.slice());
+      if (!(await samePages(pdfDoc, pdfJsDoc))) {
+        destroyPdfDocument(pdfJsDoc);
+        setError(PAGE_MISMATCH_MESSAGE);
+        return;
+      }
       if (pdfJsDocRef.current) destroyPdfDocument(pdfJsDocRef.current);
-      const pdfJsDoc = await loadPdfDocument(bytesCopy.slice());
       pdfJsDocRef.current = pdfJsDoc;
+
+      setFile(selectedFile);
+      setFileBytes(workingBytes);
+      setPageCount(pdfDoc.getPageCount());
+
+      // Advisory form-field scan (makes its own copy of the bytes).
+      pdfHasFormFields(workingBytes).then(setHasFormFields);
+
       renderAllThumbnails(pdfJsDoc, (pageNum, dataUrl) => {
         setThumbnails(prev => ({ ...prev, [pageNum]: dataUrl }));
       });
@@ -209,6 +219,7 @@ export default function SplitPDF({ tool, navigateTo }) {
       const zipUrl = URL.createObjectURL(zipBlob);
 
       setResults(outputFiles);
+      announce(`Split into ${outputFiles.length} file${outputFiles.length !== 1 ? 's' : ''}. The downloads are below.`);
       setZipResult({
         filename: `${baseName}-split.zip`,
         size: zipBlob.size,
@@ -264,9 +275,9 @@ export default function SplitPDF({ tool, navigateTo }) {
         <InfoCard description={tool.description} />
 
         <div style={{ marginBottom: 'var(--space-lg)' }}>
-          <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 'var(--space-md)' }}>
+          <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 'var(--space-md)' }}>
             Split into {results.length} file{results.length !== 1 ? 's' : ''}
-          </h3>
+          </h2>
 
           {/* Individual files */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
@@ -297,7 +308,7 @@ export default function SplitPDF({ tool, navigateTo }) {
                   }}
                 >
                   <Download size={14} />
-                  Download
+                  Download<span className="visually-hidden"> {r.filename}</span>
                 </button>
               </div>
             ))}
@@ -375,9 +386,9 @@ export default function SplitPDF({ tool, navigateTo }) {
             marginBottom: 'var(--space-lg)',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-md)' }}>
-              <p style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-                Output Files ({splits.length})
-              </p>
+              <h2 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+                Output files ({splits.length})
+              </h2>
               <button
                 onClick={addSplit}
                 style={{
@@ -402,11 +413,14 @@ export default function SplitPDF({ tool, navigateTo }) {
                     background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-sm)',
                     borderLeft: `3px solid ${SPLIT_COLORS[idx % SPLIT_COLORS.length]}`,
                   }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', minWidth: 50 }}>
-                      {split.label}
-                    </span>
+                    <label htmlFor={`split-range-${split.id}`} style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', minWidth: 50 }}>
+                      {split.label}<span className="visually-hidden">: pages</span>
+                    </label>
                     <input
+                      id={`split-range-${split.id}`}
                       type="text"
+                      aria-describedby="split-range-help"
+                      aria-invalid={parsed?.error ? true : undefined}
                       value={split.rangeStr}
                       onChange={e => updateSplitRange(split.id, e.target.value)}
                       placeholder="e.g. 1-3, 5"
@@ -425,7 +439,7 @@ export default function SplitPDF({ tool, navigateTo }) {
                     {splits.length > 1 && (
                       <button
                         onClick={() => removeSplit(split.id)}
-                        style={{ color: 'var(--text-muted)', padding: 4, flexShrink: 0 }}
+                        style={{ color: 'var(--text-muted)', padding: 5, flexShrink: 0 }}
                         aria-label={`Remove ${split.label}`}
                       >
                         <Trash2 size={14} />
@@ -437,12 +451,12 @@ export default function SplitPDF({ tool, navigateTo }) {
             </div>
 
             {validationError && (
-              <p style={{ color: 'var(--accent-red)', fontSize: 12, marginTop: 'var(--space-sm)' }}>
+              <p role="status" style={{ color: 'var(--text-danger)', fontSize: 12, marginTop: 'var(--space-sm)' }}>
                 {validationError}
               </p>
             )}
 
-            <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 'var(--space-sm)' }}>
+            <p id="split-range-help" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 'var(--space-sm)' }}>
               Enter page numbers or ranges for each output file. Example: "1-3" or "1, 4-6, 10". Pages can appear in multiple output files.
             </p>
           </div>
@@ -474,7 +488,7 @@ export default function SplitPDF({ tool, navigateTo }) {
                   ) : (
                     <div className="thumbnail-placeholder" />
                   )}
-                  <span className="thumbnail-label">{pageNum}</span>
+                  <span className="thumbnail-label">{pageNum}{isSelected && <span className="thumbnail-part"> · {parsedSplits[splitIdx]?.label}</span>}</span>
                 </div>
               );
             })}

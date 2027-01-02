@@ -328,20 +328,38 @@ export default defineConfig({
           if (normalized.includes('/src/utils/pdfMetadata.js')) return 'pdf-lib';
           if (normalized.includes('/src/utils/pdfPageIsolation.js')) return 'pdf-lib';
           if (normalized.includes('/src/utils/jpegMetadata.js')) return 'pdf-lib';
+          if (normalized.includes('/src/utils/pageView.js')) return 'pdf-lib';
           // Sample-file generators shared by three lazy tools (De-identify,
           // PDF Redaction, Strip Image Metadata). Small, so they ride in the
           // entry chunk rather than becoming a new shared chunk.
           if (normalized.includes('/src/utils/sampleFiles.js')) return 'index';
+          // Focus and screen-reader announcement helpers, used by the shell and by
+          // most tools. Same reason: a shared chunk of their own is a new chunk.
+          if (normalized.includes('/src/hooks/useKeepFocus.js')) return 'index';
+          if (normalized.includes('/src/hooks/useModalFocus.js')) return 'index';
+          if (normalized.includes('/src/utils/announce.js')) return 'index';
+          if (normalized.includes('/src/components/ui/PositionFields.jsx')) return 'index';
+          if (normalized.includes('/src/components/ui/ToggleGroup.jsx')) return 'index';
+          if (normalized.includes('/src/components/ui/CopyButton.jsx')) return 'index';
+          if (normalized.includes('/src/utils/csvParse.js')) return 'index';
+          if (normalized.includes('/src/utils/csvEncoding.js')) return 'index';
+          if (normalized.includes('/src/hooks/useDroppedTextFile.js')) return 'index';
+          if (normalized.includes('/src/utils/imageMetadata.js')) return 'index';
+          if (normalized.includes('/src/utils/pdfPageImages.js')) return 'index';
+          if (normalized.includes('/src/utils/pdfText.js')) return 'index';
+          if (normalized.includes('/src/components/ui/EncryptedPDFError.jsx')) return 'index';
           if (normalized.includes('node_modules/pdfjs-dist/')) return 'pdfjs';
           if (normalized.includes('node_modules/jszip/')) return 'jszip';
           if (normalized.includes('node_modules/zxcvbn/')) return 'zxcvbn';
           if (normalized.includes('node_modules/dompurify/')) return 'dompurify';
+          if (normalized.includes('/src/utils/markdown.js')) return 'dompurify';
           // Rolldown splits these tiny always-loaded shared modules into their
           // own chunks; Rollup kept them in the entry. Pin them to the entry
           // chunk so the logical chunk set stays identical to the Vite 5 build
           // (the bundle-integrity CI guard rejects new chunks).
           if (normalized.includes('node_modules/react/jsx-runtime')) return 'index';
           if (normalized.includes('lucide-react') && normalized.includes('createLucideIcon')) return 'index';
+          if (normalized.includes('lucide-react') && /\/icons\/plus\.(m?js)$/.test(normalized)) return 'index';
           if (normalized.includes('rolldown:runtime') || normalized.includes('rolldown-runtime')) return 'index';
         },
       },

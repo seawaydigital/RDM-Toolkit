@@ -39,11 +39,12 @@ export default function HowItWorks({ toolId }) {
 
   return (
     <section className={`hiw${open ? ' hiw--open' : ''}`} aria-label="How this tool works">
+      <h2 className="hiw-heading">
       <button
         type="button"
         className="hiw-toggle"
         aria-expanded={open}
-        aria-controls={contentId}
+        aria-controls={open ? contentId : undefined}
         onClick={() => setOpen(v => !v)}
       >
         <ShieldCheck size={18} className="hiw-toggle-icon" />
@@ -53,6 +54,7 @@ export default function HowItWorks({ toolId }) {
         </span>
         <ChevronDown size={18} className="hiw-chevron" aria-hidden="true" />
       </button>
+      </h2>
 
       {open && (
         <div id={contentId} className="hiw-content">

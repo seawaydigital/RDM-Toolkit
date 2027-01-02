@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
-import { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDocument, degrees } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
@@ -9,6 +9,8 @@ import ErrorCard from '../../components/ui/ErrorCard';
 import EncryptedPDFError from '../../components/ui/EncryptedPDFError';
 import { PDF_VALIDATION, validatePDFHeader } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
+import { pageView } from '../../utils/pageView';
+import PositionFields from '../../components/ui/PositionFields';
 import { renderAllThumbnails, renderPageThumbnail, loadPdfDocument, loadPdfLibDocument, destroyPdfDocument } from '../../utils/pdfThumbnails';
 
 const DESCRIPTION =
@@ -17,7 +19,7 @@ const DESCRIPTION =
 const DISCLAIMER =
   'This tool produces a visual signature embedded as an image overlay. It does NOT create a legally certified digital signature under eIDAS, the ESIGN Act, or similar regulations. For legally binding digital signatures, use a qualified certificate-based signing service.';
 
-const SIG_MODES = ['Draw', 'Type', 'Upload Image'];
+const SIG_MODES = ['Draw', 'Type', 'Image File'];
 
 const CHECKERBOARD_CSS = `repeating-conic-gradient(#f0f0f0 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px`;
 
@@ -102,6 +104,8 @@ function DrawCanvas({ penColour, penSize, onSignatureChange }) {
         width={500}
         height={200}
         className="sign-draw-canvas"
+        role="img"
+        aria-label="Drawing area for your signature. Drawing needs a mouse, pen or finger. To use a keyboard, choose Type or Image File."
         style={{ background: CHECKERBOARD_CSS }}
         onMouseDown={startDraw}
         onMouseMove={draw}
@@ -147,6 +151,7 @@ function TypeSignature({ onSignatureChange }) {
       <input
         type="text"
         className="sign-type-input"
+        aria-label="Type your signature"
         placeholder="Type your signature"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -155,7 +160,7 @@ function TypeSignature({ onSignatureChange }) {
         <label className="sign-type-label">
           Size
           <input type="range" min={24} max={72} value={sigFontSize} onChange={(e) => setSigFontSize(Number(e.target.value))} />
-          <span>{sigFontSize}px</span>
+          <span aria-hidden="true">{sigFontSize}px</span>
         </label>
         <label className="sign-type-label">
           Colour
@@ -167,6 +172,8 @@ function TypeSignature({ onSignatureChange }) {
         width={500}
         height={200}
         className="sign-type-preview"
+        role="img"
+        aria-label={text.trim() ? `Your typed signature: ${text}` : 'Preview of your typed signature, empty'}
         style={{ background: CHECKERBOARD_CSS }}
       />
     </div>
@@ -207,6 +214,18 @@ export default function SignPDF({ tool, navigateTo }) {
   const [error, setError] = useState(null);
   const [encryptedError, setEncryptedError] = useState(false);
   const [thumbSize, setThumbSize] = useState(160);
+
+  // Each step replaces the last one on screen, button and all. Move focus to
+  // the new step's heading so keyboard and screen-reader users land on it.
+  const stepHeadingRef = useRef(null);
+  const firstStepShown = useRef(true);
+  useEffect(() => {
+    if (firstStepShown.current) {
+      firstStepShown.current = false;
+      return;
+    }
+    stepHeadingRef.current?.focus();
+  }, [step]);
 
   const activeSigUrl = sigMode === 2 ? uploadedSigUrl : signatureDataUrl;
 
@@ -334,7 +353,7 @@ export default function SignPDF({ tool, navigateTo }) {
     if (!f) return;
     const validTypes = ['image/png', 'image/jpeg', 'image/webp'];
     if (!validTypes.includes(f.type)) {
-      setError('Please upload a PNG, JPG, or WebP image.');
+      setError('Please choose a PNG, JPG, or WebP image.');
       return;
     }
     const reader = new FileReader();
@@ -349,7 +368,7 @@ export default function SignPDF({ tool, navigateTo }) {
     try {
       const pdfDoc = await PDFDocument.load(fileBytes.slice());
       const page = pdfDoc.getPages()[selectedPage - 1];
-      const { width: pageWidth, height: pageHeight } = page.getSize();
+      const view = pageView(page);
 
       const sigBytes = dataUrlToBytes(activeSigUrl);
 
@@ -379,18 +398,16 @@ export default function SignPDF({ tool, navigateTo }) {
         cvs.remove();
       }
 
-      const sigDrawWidth = (sigSizePercent / 100) * pageWidth;
-      const sigAspect = sigImage.height / sigImage.width;
-      const sigDrawHeight = sigDrawWidth * sigAspect;
-
-      const x = (sigPosPercent.x / 100) * pageWidth - sigDrawWidth / 2;
-      const y = (1 - sigPosPercent.y / 100) * pageHeight - sigDrawHeight / 2;
+      const width = (sigSizePercent / 100) * view.width;
+      const height = width * (sigImage.height / sigImage.width);
+      const left = (sigPosPercent.x / 100) * view.width - width / 2;
+      const bottom = (1 - sigPosPercent.y / 100) * view.height - height / 2;
 
       page.drawImage(sigImage, {
-        x: Math.max(0, x),
-        y: Math.max(0, y),
-        width: sigDrawWidth,
-        height: sigDrawHeight,
+        ...view.toPage(left, bottom),
+        width,
+        height,
+        rotate: degrees(view.rotation),
       });
 
       const outputBytes = await pdfDoc.save();
@@ -441,7 +458,7 @@ export default function SignPDF({ tool, navigateTo }) {
   /* ---- step labels ---- */
   const STEPS = [
     '1. Create Signature',
-    '2. Upload PDF',
+    '2. Choose PDF',
     '3. Select Page',
     '4. Place Signature',
   ];
@@ -482,25 +499,32 @@ export default function SignPDF({ tool, navigateTo }) {
       {error && <ErrorCard title="Error" message={error} />}
 
       {/* Step indicator */}
-      <div className="sign-steps-indicator">
+      <ol className="sign-steps-indicator" aria-label="Steps">
         {STEPS.map((label, idx) => {
           const stepNum = idx + 1;
           let className = 'sign-step-dot';
           if (step === stepNum) className += ' sign-step-dot--active';
           else if (step > stepNum) className += ' sign-step-dot--done';
-          return <span key={label} className={className}>{label}</span>;
+          return (
+            <li key={label} className={className} aria-current={step === stepNum ? 'step' : undefined}>
+              {label}
+              {step > stepNum && <span className="visually-hidden"> (done)</span>}
+            </li>
+          );
         })}
-      </div>
+      </ol>
 
       {/* ===== STEP 1: Create signature ===== */}
       {step === 1 && (
         <>
-          <h3 className="sign-section-title">Create Your Signature</h3>
+          <h2 className="sign-section-title" ref={stepHeadingRef} tabIndex={-1}>Create Your Signature</h2>
 
-          <div className="sign-mode-tabs">
+          <div className="sign-mode-tabs" role="group" aria-label="How to create your signature">
             {SIG_MODES.map((mode, idx) => (
               <button
                 key={mode}
+                type="button"
+                aria-pressed={sigMode === idx}
                 className={`sign-mode-tab ${sigMode === idx ? 'sign-mode-tab--active' : ''}`}
                 onClick={() => setSigMode(idx)}
               >
@@ -519,7 +543,7 @@ export default function SignPDF({ tool, navigateTo }) {
                 <label className="sign-colour-label">
                   Pen Size
                   <input type="range" min={1} max={8} step={0.5} value={penSize} onChange={(e) => setPenSize(Number(e.target.value))} />
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, minWidth: 28, textAlign: 'center' }}>{penSize}px</span>
+                  <span aria-hidden="true" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, minWidth: 28, textAlign: 'center' }}>{penSize}px</span>
                 </label>
               </div>
               <DrawCanvas penColour={penColour} penSize={penSize} onSignatureChange={setSignatureDataUrl} />
@@ -537,11 +561,12 @@ export default function SignPDF({ tool, navigateTo }) {
                 accept="image/png,image/jpeg,image/webp"
                 onChange={handleSigImageUpload}
                 className="sign-upload-input"
+                aria-label="Choose an image of your signature (PNG, JPG or WebP)"
               />
               {uploadedSigUrl && (
                 <img
                   src={uploadedSigUrl}
-                  alt="Uploaded signature"
+                  alt="Your signature image"
                   className="sign-upload-preview"
                   style={{ background: CHECKERBOARD_CSS }}
                 />
@@ -552,10 +577,10 @@ export default function SignPDF({ tool, navigateTo }) {
           {/* Signature preview */}
           {activeSigUrl && (
             <div className="sign-sig-preview">
-              <p className="sign-sig-preview-label">Your signature:</p>
+              <p className="sign-sig-preview-label">Your signature</p>
               <img
                 src={activeSigUrl}
-                alt="Signature preview"
+                alt={sigMode === 1 ? 'Your typed signature' : 'Your signature'}
                 className="sign-sig-preview-img"
                 style={{ background: CHECKERBOARD_CSS }}
               />
@@ -569,16 +594,16 @@ export default function SignPDF({ tool, navigateTo }) {
               onClick={() => setStep(2)}
               disabled={!activeSigUrl}
             >
-              Next: Upload PDF <ChevronRight size={16} />
+              Next: Choose PDF <ChevronRight size={16} />
             </button>
           </div>
         </>
       )}
 
-      {/* ===== STEP 2: Upload PDF ===== */}
+      {/* ===== STEP 2: Choose PDF ===== */}
       {step === 2 && (
         <>
-          <h3 className="sign-section-title">Upload Your PDF</h3>
+          <h2 className="sign-section-title" ref={stepHeadingRef} tabIndex={-1}>Choose Your PDF</h2>
 
           {/* Compact signature preview */}
           {activeSigUrl && (
@@ -595,7 +620,7 @@ export default function SignPDF({ tool, navigateTo }) {
             </div>
           )}
 
-          {!file && !encryptedError && (
+          {!file && (
             <DropZone
               accept=".pdf"
               validationConfig={PDF_VALIDATION}
@@ -635,8 +660,8 @@ export default function SignPDF({ tool, navigateTo }) {
       {/* ===== STEP 3: Select page ===== */}
       {step === 3 && (
         <>
-          <h3 className="sign-section-title">Select the Page to Sign</h3>
-          <p className="sign-section-subtitle">Click a page thumbnail to select it (default: last page)</p>
+          <h2 className="sign-section-title" ref={stepHeadingRef} tabIndex={-1}>Select the Page to Sign</h2>
+          <p className="sign-section-subtitle">Select the page that needs your signature. The last page is selected to start with.</p>
 
           <div className="zoom-controls">
             <button className="zoom-btn" onClick={() => setThumbSize(s => Math.max(80, s - 40))} disabled={thumbSize <= 80} aria-label="Zoom out">
@@ -650,18 +675,20 @@ export default function SignPDF({ tool, navigateTo }) {
 
           <div className="sign-page-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbSize}px, 1fr))` }}>
             {Array.from({ length: pageCount }, (_, i) => i + 1).map((num) => (
-              <div
+              <button
+                type="button"
                 key={num}
+                aria-pressed={selectedPage === num}
                 className={`sign-page-card ${selectedPage === num ? 'sign-page-card--selected' : ''}`}
                 onClick={() => handlePageSelect(num)}
               >
                 {thumbnails[num] ? (
-                  <img src={thumbnails[num]} alt={`Page ${num}`} className="sign-page-thumb" draggable={false} />
+                  <img src={thumbnails[num]} alt="" className="sign-page-thumb" draggable={false} />
                 ) : (
-                  <div className="sign-page-placeholder">Loading...</div>
+                  <span className="sign-page-placeholder" aria-hidden="true">Loading…</span>
                 )}
-                <span className="sign-page-num">{num}</span>
-              </div>
+                <span className="sign-page-num"><span className="visually-hidden">Page </span>{num}</span>
+              </button>
             ))}
           </div>
 
@@ -683,8 +710,8 @@ export default function SignPDF({ tool, navigateTo }) {
       {/* ===== STEP 4: Place signature on page ===== */}
       {step === 4 && (
         <>
-          <h3 className="sign-section-title">Place Your Signature on Page {selectedPage}</h3>
-          <p className="sign-section-subtitle">Click to position. Drag corner handles to resize (aspect ratio locked).</p>
+          <h2 className="sign-section-title" ref={stepHeadingRef} tabIndex={-1}>Place Your Signature on Page {selectedPage}</h2>
+          <p className="sign-section-subtitle">Click or drag on the page to move your signature and drag a corner to resize it, or type its position and size under the page.</p>
 
           {pagePreview ? (
             <div
@@ -716,7 +743,7 @@ export default function SignPDF({ tool, navigateTo }) {
                 >
                   <img
                     src={activeSigUrl}
-                    alt="Signature"
+                    alt="Your signature, as placed"
                     className="sign-transform-img"
                     draggable={false}
                   />
@@ -730,13 +757,22 @@ export default function SignPDF({ tool, navigateTo }) {
             </div>
           ) : (
             <div className="sign-placement-hint">
-              <p>Loading page preview...</p>
+              <p>Loading the page…</p>
             </div>
           )}
 
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 'var(--space-md)' }}>
-            Current size: {sigSizePercent.toFixed(0)}% of page width
-          </p>
+          <PositionFields
+            legend="Signature position and size (percent of the page)"
+            fields={[
+              { key: 'x', label: 'Middle, from left', unit: '%', value: Math.round(sigPosPercent.x * 10) / 10, min: 0, max: 100 },
+              { key: 'y', label: 'Middle, from top', unit: '%', value: Math.round(sigPosPercent.y * 10) / 10, min: 0, max: 100 },
+              { key: 'size', label: 'Width', unit: '%', value: Math.round(sigSizePercent * 10) / 10, min: 5, max: 80 },
+            ]}
+            onChange={(key, n) => {
+              if (key === 'size') setSigSizePercent(n);
+              else setSigPosPercent(prev => ({ ...prev, [key]: n }));
+            }}
+          />
 
           <div className="sign-step-nav">
             <button className="sign-back-btn" onClick={() => setStep(3)}>

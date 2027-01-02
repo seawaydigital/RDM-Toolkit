@@ -1,5 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import { X, ShieldCheck, Wand2, Telescope, ChevronRight, ChevronLeft } from 'lucide-react';
+import { ALL_TOOLS } from '../../data/toolRegistry';
+import { useModalFocus } from '../../hooks/useModalFocus';
 
 const DISMISS_KEY = 'rdm_tour_dismissed_v1';
 
@@ -31,7 +33,7 @@ const STEPS = [
   {
     icon: Wand2,
     kicker: 'Step 2 of 3',
-    title: '46 tools, one workflow',
+    title: `${ALL_TOOLS.length} tools, one workflow`,
     body:
       'Merge PDFs, strip metadata, de-identify research data, calculate storage needs, and more. Use Ctrl/⌘+K anywhere to jump to a tool, or drop a file onto the page and we\'ll route you to the right one.',
     hint: 'Recently used tools live on the home page so you can pick up where you left off.',
@@ -39,9 +41,9 @@ const STEPS = [
   {
     icon: Telescope,
     kicker: 'Step 3 of 3',
-    title: 'Help us make this better',
+    title: 'Check our work, and tell us what is missing',
     body:
-      'You\'re one of the first testers. The Feedback button (top right) sends your notes straight to the RDM team — no account required. Every tool also has a "How this tool works" explainer so you can verify the privacy claim for yourself.',
+      'Most tools have a "How this tool works" panel that explains what happens to your file and how to confirm it stays on your device. The Feedback button (top right) drafts an email to the research data management team, which you review and send yourself.',
     hint: 'Questions or requests? The "Request a Tool" link in the sidebar is always open.',
   },
 ];
@@ -49,51 +51,9 @@ const STEPS = [
 export default function WelcomeTour({ onClose, onEnableUsageLog }) {
   const [step, setStep] = useState(0);
   const [logOptIn, setLogOptIn] = useState(false);
-
-  useEffect(() => {
-    const previouslyFocused = document.activeElement;
-    // Focus the primary Next/Get-started button when the tour opens or step changes
-    setTimeout(() => {
-      const primary = document.querySelector('.welcome-tour-btn--primary');
-      if (primary) primary.focus();
-    }, 40);
-
-    function onKey(e) {
-      if (e.key === 'Escape') {
-        handleClose();
-        return;
-      }
-      if (e.key === 'ArrowRight' && step < STEPS.length - 1) setStep(s => s + 1);
-      if (e.key === 'ArrowLeft' && step > 0) setStep(s => s - 1);
-      if (e.key === 'Tab') {
-        const tour = document.querySelector('.welcome-tour');
-        if (!tour) return;
-        const focusable = tour.querySelectorAll(
-          'button, [href], input, [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-        previouslyFocused.focus();
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step]);
+  const dialogRef = useRef(null);
+  const nextRef = useRef(null);
+  useModalFocus(dialogRef, { active: true, onClose: handleClose, initialFocusRef: nextRef });
 
   function handleClose() {
     dismissTour();
@@ -114,25 +74,38 @@ export default function WelcomeTour({ onClose, onEnableUsageLog }) {
   const isLast = step === STEPS.length - 1;
 
   return (
-    <div className="welcome-tour-backdrop" role="dialog" aria-modal="true" aria-labelledby="welcome-tour-title">
-      <div className="welcome-tour">
+    <div className="welcome-tour-backdrop">
+      <div
+        ref={dialogRef}
+        className="welcome-tour"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="welcome-tour-title"
+        aria-describedby="welcome-tour-body"
+      >
         <button
           type="button"
           className="welcome-tour-close"
           onClick={handleClose}
           aria-label="Skip tour"
         >
-          <X size={18} />
+          <X size={18} aria-hidden="true" />
         </button>
 
-        <div className="welcome-tour-icon">
+        <div className="welcome-tour-icon" aria-hidden="true">
           <Icon size={32} strokeWidth={1.6} />
         </div>
 
-        <div className="welcome-tour-kicker">{current.kicker}</div>
-        <h2 id="welcome-tour-title" className="welcome-tour-title">{current.title}</h2>
-        <p className="welcome-tour-body">{current.body}</p>
-        <p className="welcome-tour-hint">{current.hint}</p>
+        {/* Focus stays on Next while the text changes, so the new step is
+            announced from this live region. */}
+        <div aria-live="polite">
+          <div className="welcome-tour-kicker">{current.kicker}</div>
+          <h2 id="welcome-tour-title" className="welcome-tour-title">{current.title}</h2>
+          <div id="welcome-tour-body">
+            <p className="welcome-tour-body">{current.body}</p>
+            <p className="welcome-tour-hint">{current.hint}</p>
+          </div>
+        </div>
 
         {isLast && (
           <label className="welcome-tour-optin">
@@ -148,13 +121,12 @@ export default function WelcomeTour({ onClose, onEnableUsageLog }) {
           </label>
         )}
 
-        <div className="welcome-tour-dots" role="tablist" aria-label="Tour steps">
+        <div className="welcome-tour-dots" role="group" aria-label="Tour steps">
           {STEPS.map((_, i) => (
             <button
               key={i}
               type="button"
-              role="tab"
-              aria-selected={i === step}
+              aria-current={i === step ? 'step' : undefined}
               aria-label={`Go to step ${i + 1}`}
               className={`welcome-tour-dot ${i === step ? 'welcome-tour-dot--active' : ''}`}
               onClick={() => setStep(i)}
@@ -181,6 +153,7 @@ export default function WelcomeTour({ onClose, onEnableUsageLog }) {
             </button>
           )}
           <button
+            ref={nextRef}
             type="button"
             className="welcome-tour-btn welcome-tour-btn--primary"
             onClick={handleNext}

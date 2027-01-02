@@ -1,47 +1,9 @@
 import { useState, useCallback } from 'react';
 import InfoCard from '../../components/ui/InfoCard';
 import ErrorCard from '../../components/ui/ErrorCard';
-
-function parseCSV(text) {
-  const rows = [];
-  let current = '';
-  let inQuotes = false;
-  let row = [];
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    const next = text[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        current += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ',') {
-        row.push(current);
-        current = '';
-      } else if (ch === '\n' || (ch === '\r' && next === '\n')) {
-        row.push(current);
-        current = '';
-        if (row.some(c => c !== '')) rows.push(row);
-        row = [];
-        if (ch === '\r') i++;
-      } else {
-        current += ch;
-      }
-    }
-  }
-  row.push(current);
-  if (row.some(c => c !== '')) rows.push(row);
-  return rows;
-}
+import { parseDelimited } from '../../utils/csvParse';
+import { readTextFile } from '../../utils/csvEncoding';
+import { announce } from '../../utils/announce';
 
 function normalizeRows(rows) {
   const maxCols = Math.max(...rows.map(r => r.length), 0);
@@ -51,6 +13,10 @@ function normalizeRows(rows) {
     return padded;
   });
 }
+
+// Written out as well as coloured, so the result does not depend on telling
+// green from red (WCAG 1.4.1).
+const ROW_STATUS = { added: 'Added', removed: 'Removed', changed: 'Changed', equal: 'Same' };
 
 export default function CSVDiff({ tool }) {
   const [textA, setTextA] = useState('');
@@ -64,9 +30,10 @@ export default function CSVDiff({ tool }) {
     const file = e.target.files[0];
     if (!file) return;
     setFileNameA(file.name);
-    const reader = new FileReader();
-    reader.onload = (ev) => setTextA(ev.target.result);
-    reader.readAsText(file);
+    setDiffResult(null);
+    readTextFile(file)
+      .then(setTextA)
+      .catch(() => setError('This file could not be read. Please try again.'));
     e.target.value = '';
   }, []);
 
@@ -74,17 +41,18 @@ export default function CSVDiff({ tool }) {
     const file = e.target.files[0];
     if (!file) return;
     setFileNameB(file.name);
-    const reader = new FileReader();
-    reader.onload = (ev) => setTextB(ev.target.result);
-    reader.readAsText(file);
+    setDiffResult(null);
+    readTextFile(file)
+      .then(setTextB)
+      .catch(() => setError('This file could not be read. Please try again.'));
     e.target.value = '';
   }, []);
 
   const handleCompare = useCallback(() => {
     setError(null);
     try {
-      const rowsA = normalizeRows(parseCSV(textA));
-      const rowsB = normalizeRows(parseCSV(textB));
+      const rowsA = normalizeRows(parseDelimited(textA));
+      const rowsB = normalizeRows(parseDelimited(textB));
 
       if (rowsA.length === 0 && rowsB.length === 0) {
         setError('Both inputs are empty.');
@@ -137,9 +105,10 @@ export default function CSVDiff({ tool }) {
         }
       }
 
+      announce(`Comparison done: ${addedRows} added, ${removedRows} removed, ${changedRows} changed, ${unchangedRows} unchanged.`);
       setDiffResult({ rows: diffRows, addedRows, removedRows, changedRows, unchangedRows, maxCols });
     } catch (e) {
-      setError('Failed to parse or compare CSV data. Please check the format.');
+      setError(e?.message || 'The CSV data could not be compared. Please check the format.');
     }
   }, [textA, textB]);
 
@@ -151,18 +120,19 @@ export default function CSVDiff({ tool }) {
 
       <div className="text-diff-inputs">
         <div className="text-diff-input-col">
-          <label className="text-diff-label">
+          <label className="text-diff-label" htmlFor="cd-original">
             Original CSV
             {fileNameA && <span className="csv-diff-filename"> ({fileNameA})</span>}
           </label>
           <div className="csv-diff-upload">
             <label className="text-tool-file-btn">
-              Upload CSV
-              <input type="file" accept=".csv,.tsv,.txt" onChange={handleFileA} style={{ display: 'none' }} />
+              Upload <span className="visually-hidden">original </span>CSV
+              <input type="file" accept=".csv,.tsv,.txt" onChange={handleFileA} className="visually-hidden" />
             </label>
             <span className="csv-diff-or">or paste below</span>
           </div>
           <textarea
+            id="cd-original"
             className="text-tool-textarea"
             value={textA}
             onChange={e => { setTextA(e.target.value); setDiffResult(null); }}
@@ -172,18 +142,19 @@ export default function CSVDiff({ tool }) {
           />
         </div>
         <div className="text-diff-input-col">
-          <label className="text-diff-label">
+          <label className="text-diff-label" htmlFor="cd-modified">
             Modified CSV
             {fileNameB && <span className="csv-diff-filename"> ({fileNameB})</span>}
           </label>
           <div className="csv-diff-upload">
             <label className="text-tool-file-btn">
-              Upload CSV
-              <input type="file" accept=".csv,.tsv,.txt" onChange={handleFileB} style={{ display: 'none' }} />
+              Upload <span className="visually-hidden">modified </span>CSV
+              <input type="file" accept=".csv,.tsv,.txt" onChange={handleFileB} className="visually-hidden" />
             </label>
             <span className="csv-diff-or">or paste below</span>
           </div>
           <textarea
+            id="cd-modified"
             className="text-tool-textarea"
             value={textB}
             onChange={e => { setTextB(e.target.value); setDiffResult(null); }}
@@ -214,9 +185,10 @@ export default function CSVDiff({ tool }) {
             <table className="csv-diff-table">
               <thead>
                 <tr>
-                  <th className="csv-diff-row-num">#</th>
+                  <th scope="col" className="csv-diff-row-num"><span aria-hidden="true">#</span><span className="visually-hidden">Row</span></th>
+                  <th scope="col">Result</th>
                   {Array.from({ length: diffResult.maxCols }, (_, i) => (
-                    <th key={i}>Col {i + 1}</th>
+                    <th scope="col" key={i}>Col {i + 1}</th>
                   ))}
                 </tr>
               </thead>
@@ -224,11 +196,14 @@ export default function CSVDiff({ tool }) {
                 {diffResult.rows.map((row, ri) => (
                   <tr key={ri} className={`csv-diff-row csv-diff-row--${row.status}`}>
                     <td className="csv-diff-row-num">{ri + 1}</td>
+                    <td className="csv-diff-status">{ROW_STATUS[row.status]}</td>
                     {row.cells.map((cell, ci) => (
                       <td key={ci} className={`csv-diff-cell csv-diff-cell--${cell.status}`}>
                         {cell.status === 'changed' ? (
                           <div className="csv-diff-cell-change">
+                            <span className="visually-hidden">Was </span>
                             <span className="csv-diff-cell-old">{cell.valueA || '\u00A0'}</span>
+                            <span className="visually-hidden">, now </span>
                             <span className="csv-diff-cell-new">{cell.valueB || '\u00A0'}</span>
                           </div>
                         ) : (

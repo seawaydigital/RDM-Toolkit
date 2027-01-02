@@ -1,5 +1,7 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Copy, Check, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
+import { announce } from '../../utils/announce';
 import InfoCard from '../../components/ui/InfoCard';
 import { secureRandomIndices } from '../../utils/crypto';
 
@@ -9,7 +11,7 @@ function calculateEntropy(length, charset) {
 }
 
 function getStrengthFromEntropy(entropy) {
-  if (entropy < 40) return { label: 'Weak', color: 'var(--accent-red)', level: 1 };
+  if (entropy < 40) return { label: 'Weak', color: 'var(--text-danger)', level: 1 };
   if (entropy < 60) return { label: 'Fair', color: 'var(--accent-amber)', level: 2 };
   if (entropy < 80) return { label: 'Good', color: 'var(--accent-cyan)', level: 3 };
   if (entropy < 100) return { label: 'Strong', color: 'var(--accent-green)', level: 4 };
@@ -43,23 +45,11 @@ function generatePasswordFromCharset(length, charset) {
 }
 
 function PasswordRow({ password, index }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(password).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [password]);
-
   return (
     <div className="password-row">
       {index != null && <span className="password-row-index">#{index + 1}</span>}
       <code className="password-row-value">{password}</code>
-      <button className="hash-copy-btn" onClick={handleCopy} title="Copy password">
-        {copied ? <Check size={14} /> : <Copy size={14} />}
-        {copied ? 'Copied' : 'Copy'}
-      </button>
+      <CopyButton className="hash-copy-btn" text={password} what={index != null ? `password ${index + 1}` : 'password'} />
     </div>
   );
 }
@@ -88,6 +78,7 @@ export default function PasswordGenerator({ tool, navigateTo }) {
       results.push(generatePasswordFromCharset(length, charset));
     }
     setPasswords(results);
+    announce(`${count} password${count !== 1 ? 's' : ''} generated.`);
   }, [length, charset, count]);
 
   return (

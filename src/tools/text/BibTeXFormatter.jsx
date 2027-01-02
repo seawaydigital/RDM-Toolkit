@@ -1,7 +1,8 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import ErrorCard from '../../components/ui/ErrorCard';
+import { announce } from '../../utils/announce';
 
 const REQUIRED_FIELDS = {
   article: ['author', 'title', 'journal', 'year'],
@@ -124,7 +125,6 @@ export default function BibTeXFormatter({ tool }) {
   const [errors, setErrors] = useState([]);
   const [sortBy, setSortBy] = useState('none');
   const [fixCaps, setFixCaps] = useState(true);
-  const [copied, setCopied] = useState(false);
 
   const handleFormat = useCallback(() => {
     const { entries: parsed, errors: parseErrors } = parseBibTeX(inputText);
@@ -141,25 +141,9 @@ export default function BibTeXFormatter({ tool }) {
 
     const formatted = sorted.map(e => formatEntry(e, fixCaps)).join('\n\n');
     setOutputText(formatted);
+    announce(`${sorted.length} ${sorted.length === 1 ? 'entry' : 'entries'} formatted.`);
   }, [inputText, sortBy, fixCaps]);
 
-  const handleCopy = useCallback(async () => {
-    if (!outputText) return;
-    try {
-      await navigator.clipboard.writeText(outputText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = outputText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [outputText]);
 
   const entryTypeColor = (type) => {
     const colors = {
@@ -183,7 +167,9 @@ export default function BibTeXFormatter({ tool }) {
         <ErrorCard key={i} title="Validation Warning" message={err} />
       ))}
 
+      <label className="text-tool-label" htmlFor="bib-text">BibTeX entries</label>
       <textarea
+        id="bib-text"
         className="text-tool-textarea text-tool-textarea--mono"
         value={inputText}
         onChange={e => { setInputText(e.target.value); setOutputText(''); setEntries([]); setErrors([]); }}
@@ -201,7 +187,7 @@ export default function BibTeXFormatter({ tool }) {
         padding: '12px 16px',
         background: 'var(--bg-secondary)',
         borderRadius: '8px',
-        border: '1px solid var(--border-primary)',
+        border: '1px solid var(--border)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 500 }} htmlFor="bibtex-sort">Sort by:</label>
@@ -255,7 +241,7 @@ export default function BibTeXFormatter({ tool }) {
           </div>
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))',
             gap: '8px',
           }}>
             {entries.map((entry, i) => (
@@ -263,7 +249,7 @@ export default function BibTeXFormatter({ tool }) {
                 padding: '12px 16px',
                 background: 'var(--bg-secondary)',
                 borderRadius: '8px',
-                border: '1px solid var(--border-primary)',
+                border: '1px solid var(--border)',
                 fontSize: '0.85rem',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
@@ -301,13 +287,11 @@ export default function BibTeXFormatter({ tool }) {
       {outputText && (
         <div className="find-replace-output">
           <div className="find-replace-output-header">
-            <span className="find-replace-output-title">Formatted BibTeX</span>
-            <button className="text-tool-copy-btn" onClick={handleCopy}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <label className="find-replace-output-title" htmlFor="bib-output">Formatted BibTeX</label>
+            <CopyButton text={outputText} />
           </div>
           <textarea
+            id="bib-output"
             className="text-tool-textarea text-tool-textarea--mono"
             value={outputText}
             readOnly

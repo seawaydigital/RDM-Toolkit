@@ -4,7 +4,7 @@ import SearchBar from '../ui/SearchBar';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 
-export default function Topbar({ onMenuToggle, showMenuButton, onLogoClick, currentPage, onNavigate, onOpenFeedback }) {
+export default function Topbar({ onMenuToggle, showMenuButton, menuOpen, onLogoClick, isHome, currentPage, onNavigate, onOpenFeedback }) {
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Global keyboard shortcut: Ctrl+K / Cmd+K
@@ -24,28 +24,45 @@ export default function Topbar({ onMenuToggle, showMenuButton, onLogoClick, curr
       <header className="topbar">
         <div className="topbar-left">
           {showMenuButton && (
-            <button className="topbar-menu-btn" onClick={onMenuToggle} aria-label="Toggle sidebar">
-              <Menu size={20} />
+            <button
+              type="button"
+              className="topbar-menu-btn"
+              onClick={onMenuToggle}
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              aria-controls="site-navigation"
+            >
+              <Menu size={20} aria-hidden="true" />
             </button>
           )}
-          <span className="topbar-logo" onClick={onLogoClick} style={{ cursor: 'pointer' }}>
+          <a
+            href="#"
+            className="topbar-logo"
+            aria-current={isHome ? 'page' : undefined}
+            onClick={(e) => { e.preventDefault(); onLogoClick(); }}
+          >
             <span className="topbar-logo-mark">RDM</span> Toolkit
-          </span>
+            <span className="visually-hidden"> home page</span>
+          </a>
         </div>
         <div className="topbar-right">
           <button
+            type="button"
             className="topbar-search-btn"
             onClick={() => setSearchOpen(true)}
-            aria-label={`Search tools, tasks and guides (${isMac ? '⌘' : 'Ctrl'}+K)`}
+            aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+            aria-haspopup="dialog"
             title={`Search tools, tasks and guides (${isMac ? '⌘' : 'Ctrl'}+K)`}
           >
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <span className="topbar-search-label">Search</span>
-            <kbd className="topbar-search-kbd">{isMac ? '⌘K' : 'Ctrl+K'}</kbd>
+            <span className="visually-hidden"> tools, tasks and guides</span>
+            <kbd className="topbar-search-kbd" aria-hidden="true">{isMac ? '⌘K' : 'Ctrl+K'}</kbd>
           </button>
           <a
             href="#how-this-works"
             className={`topbar-htw-link ${currentPage === 'how-this-works' ? 'topbar-htw-link--active' : ''}`}
+            aria-current={currentPage === 'how-this-works' ? 'page' : undefined}
           >
             <HelpCircle size={15} />
             How This Works
@@ -55,7 +72,8 @@ export default function Topbar({ onMenuToggle, showMenuButton, onLogoClick, curr
               type="button"
               className="topbar-feedback-btn"
               onClick={onOpenFeedback}
-              aria-label="Send feedback"
+              aria-label="Feedback"
+              aria-haspopup="dialog"
               title="Send feedback"
             >
               <MessageSquare size={15} />

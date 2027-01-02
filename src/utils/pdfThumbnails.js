@@ -118,27 +118,33 @@ export async function pdfHasFormFields(bytes) {
 }
 
 /**
- * Load a PDF with @cantoo/pdf-lib with maximum tolerance.
- * Tries multiple strategies to handle problematic PDFs.
+ * Load a PDF with @cantoo/pdf-lib, retrying once without touching its metadata
+ * for files the first attempt rejects.
  * Returns { pdfDoc, isEncrypted } or throws.
+ *
+ * `ignoreEncryption` only stops pdf-lib refusing an encrypted file; it does not
+ * decrypt it. The page contents stay scrambled, so copying those pages gives
+ * blank ones with no error. Files that merely restrict editing (an empty open
+ * password) are encrypted the same way, and open normally in every viewer, so
+ * `isEncrypted` has to be read from the loaded document, not inferred from an
+ * exception.
  */
 export async function loadPdfLibDocument(bytes, { PDFDocument }) {
   const opts = [
     { ignoreEncryption: true },
     { ignoreEncryption: true, updateMetadata: false },
-    {},
   ];
 
   for (const opt of opts) {
     try {
       const pdfDoc = await PDFDocument.load(bytes.slice(), opt);
+      if (pdfDoc.isEncrypted) return { pdfDoc: null, isEncrypted: true };
       return { pdfDoc, isEncrypted: false };
     } catch (e) {
       const msg = e?.message || '';
       if (msg.includes('encrypted') || msg.includes('password')) {
         return { pdfDoc: null, isEncrypted: true };
       }
-      // Try next strategy
       if (opt === opts[opts.length - 1]) throw e;
     }
   }

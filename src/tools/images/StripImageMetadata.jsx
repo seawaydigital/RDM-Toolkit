@@ -9,13 +9,19 @@ import { IMAGE_VALIDATION, formatFileSize } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
 import { stripImageMetadata as stripViaCanvas } from '../../utils/imageUtils';
 import { createSamplePhotoFile } from '../../utils/sampleFiles';
+import { findImageMetadata } from '../../utils/imageMetadata';
+import { announce } from '../../utils/announce';
 import exifr from 'exifr';
 
 const METADATA_FIELDS = [
   { key: 'latitude', label: 'GPS Latitude', icon: '\uD83D\uDCCD', isGPS: true },
   { key: 'longitude', label: 'GPS Longitude', icon: '\uD83D\uDCCD', isGPS: true },
+  { key: 'Artist', label: 'Author', icon: '\uD83D\uDC64' },
+  { key: 'Copyright', label: 'Copyright', icon: '\uD83D\uDC64' },
+  { key: 'ImageDescription', label: 'Description', icon: '\uD83D\uDCDD' },
   { key: 'Make', label: 'Camera Make', icon: '\uD83D\uDCF7' },
   { key: 'Model', label: 'Camera Model', icon: '\uD83D\uDCF7' },
+  { key: 'SerialNumber', label: 'Camera Serial Number', icon: '\uD83D\uDCF7' },
   { key: 'DateTimeOriginal', label: 'Date Taken', icon: '\uD83D\uDCC5' },
   { key: 'Software', label: 'Software', icon: '\u2699\uFE0F' },
   { key: 'ColorSpace', label: 'Colour Space', icon: '\uD83C\uDFA8' },
@@ -24,7 +30,27 @@ const METADATA_FIELDS = [
   { key: 'FNumber', label: 'F-Number', icon: '\uD83D\uDD06' },
   { key: 'FocalLength', label: 'Focal Length', icon: '\uD83D\uDCCF' },
   { key: 'ISO', label: 'ISO Speed', icon: '\uD83D\uDD22' },
+  { key: 'blocks', label: 'Hidden blocks in the file', icon: '\uD83D\uDCE6' },
 ];
+
+/** The fields to show for a file, or null when it holds no metadata at all. */
+async function readMetadata(blob) {
+  const { blocks, exif } = findImageMetadata(await blob.arrayBuffer());
+  if (blocks.length === 0) return null;
+  let tags = null;
+  try {
+    // exifr opens JPEG and PNG but not WebP, so a WebP's EXIF block goes in directly.
+    tags = await exifr.parse(exif ? exif.slice().buffer : blob, { gps: true, tiff: true, exif: true, ifd0: true });
+  } catch {
+    // Unreadable tags still count: the block is listed below and gets removed.
+  }
+  const fields = { blocks: blocks.join(', ') };
+  for (const { key } of METADATA_FIELDS) {
+    const value = tags && formatMetaValue(key, tags[key]);
+    if (value) fields[key] = value;
+  }
+  return fields;
+}
 
 function formatMetaValue(key, value) {
   if (value === undefined || value === null) return null;
@@ -35,12 +61,6 @@ function formatMetaValue(key, value) {
   if (key === 'FocalLength') return `${value} mm`;
   if (key === 'DateTimeOriginal' && value instanceof Date) return value.toLocaleString();
   return String(value);
-}
-
-function getOutputMimeType(file) {
-  if (file.type === 'image/png') return 'image/png';
-  if (file.type === 'image/webp') return 'image/webp';
-  return 'image/jpeg';
 }
 
 function getExtFromMime(mime) {
@@ -58,7 +78,6 @@ export default function StripImageMetadata({ tool }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
-  const [strippedVerification, setStrippedVerification] = useState(null);
   const [previewSize, setPreviewSize] = useState(200);
 
   const handleFileSelected = useCallback(async ([selectedFile]) => {
@@ -67,7 +86,6 @@ export default function StripImageMetadata({ tool }) {
     setMetadata(null);
     setHasGPS(false);
     setNoMetadata(false);
-    setStrippedVerification(null);
 
     const url = URL.createObjectURL(selectedFile);
 
@@ -77,36 +95,13 @@ export default function StripImageMetadata({ tool }) {
       setPreviewUrl(url);
       setFile(selectedFile);
 
-      // Parse metadata with exifr
-      try {
-        const exifData = await exifr.parse(selectedFile, { gps: true, tiff: true, exif: true, ifd0: true });
-        if (!exifData || Object.keys(exifData).length === 0) {
-          setNoMetadata(true);
-          return;
-        }
-
-        const parsed = {};
-        let gpsFound = false;
-
-        for (const field of METADATA_FIELDS) {
-          const val = exifData[field.key];
-          const formatted = formatMetaValue(field.key, val);
-          if (formatted) {
-            parsed[field.key] = formatted;
-            if (field.isGPS) gpsFound = true;
-          }
-        }
-
-        if (Object.keys(parsed).length === 0) {
-          setNoMetadata(true);
-        } else {
-          setMetadata(parsed);
-          setHasGPS(gpsFound);
-        }
-      } catch {
-        // exifr may throw on unsupported formats - treat as no metadata
-        setNoMetadata(true);
-      }
+      const fields = await readMetadata(selectedFile);
+      setMetadata(fields);
+      setHasGPS(Boolean(fields?.latitude || fields?.longitude));
+      setNoMetadata(!fields);
+      announce(fields
+        ? `Metadata found: ${METADATA_FIELDS.filter(f => fields[f.key] && f.key !== 'blocks').map(f => f.label).join(', ') || fields.blocks}.`
+        : 'No metadata found in this image.');
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -123,35 +118,22 @@ export default function StripImageMetadata({ tool }) {
     try {
       // Re-draw through canvas to strip all EXIF
       const blob = await stripViaCanvas(file);
-      const outputMime = getOutputMimeType(file);
-      const ext = getExtFromMime(outputMime);
+      const left = await readMetadata(blob);
+      if (left) throw new Error('VERIFY');
+
       const url = URL.createObjectURL(blob);
-      const filename = buildOutputFilename(file.name, 'metadata-stripped', ext);
-
-      // Verify stripping by parsing the output blob
-      let verificationResult = {};
-      try {
-        const verifyData = await exifr.parse(blob, { gps: true, tiff: true, exif: true, ifd0: true });
-        if (verifyData) {
-          for (const field of METADATA_FIELDS) {
-            const val = verifyData[field.key];
-            const formatted = formatMetaValue(field.key, val);
-            verificationResult[field.key] = formatted ? 'Still present' : 'Removed';
-          }
-        }
-      } catch {
-        // Parse failure on output means metadata was stripped
-      }
-
-      setStrippedVerification(verificationResult);
+      // A BMP comes back as a PNG, so the extension follows the output, not the input.
+      const filename = buildOutputFilename(file.name, 'metadata-stripped', getExtFromMime(blob.type));
       setResult({
         filename,
         originalSize: file.size,
         resultSize: blob.size,
         downloadUrl: url,
       });
-    } catch {
-      setError('Something went wrong while stripping metadata. Please try again.');
+    } catch (err) {
+      setError(err?.message === 'VERIFY'
+        ? 'The new image still contained metadata, so it was not offered for download. Please report this file type through the Feedback button.'
+        : 'Something went wrong while stripping metadata. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -165,7 +147,6 @@ export default function StripImageMetadata({ tool }) {
     setHasGPS(false);
     setNoMetadata(false);
     setError(null);
-    setStrippedVerification(null);
   }, [previewUrl]);
 
   const handleStartOver = useCallback(() => {
@@ -178,7 +159,6 @@ export default function StripImageMetadata({ tool }) {
     setNoMetadata(false);
     setResult(null);
     setError(null);
-    setStrippedVerification(null);
   }, [result, previewUrl]);
 
   const cellStyle = {
@@ -201,36 +181,32 @@ export default function StripImageMetadata({ tool }) {
             marginBottom: 'var(--space-lg)',
             overflow: 'hidden',
           }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <table aria-label="Image metadata" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-tertiary)' }}>
-                  <th style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Field</th>
-                  <th style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Before</th>
-                  <th style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>After</th>
+                  <th scope="col" style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Field</th>
+                  <th scope="col" style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Before</th>
+                  <th scope="col" style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>After</th>
                 </tr>
               </thead>
               <tbody>
-                {METADATA_FIELDS.filter(f => metadata[f.key]).map(field => {
-                  const afterVal = strippedVerification?.[field.key];
-                  const wasRemoved = !afterVal || afterVal === 'Removed';
-                  return (
+                {METADATA_FIELDS.filter(f => metadata[f.key]).map(field => (
                     <tr key={field.key}>
-                      <td style={{ ...cellStyle, color: 'var(--text-secondary)' }}>
-                        {field.icon} {field.label}
-                      </td>
+                      <th scope="row" style={{ ...cellStyle, textAlign: 'left', fontWeight: 400, color: 'var(--text-secondary)' }}>
+                        <span aria-hidden="true">{field.icon}</span> {field.label}
+                      </th>
                       <td style={{ ...cellStyle, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
                         {metadata[field.key]}
                       </td>
                       <td style={{
                         ...cellStyle,
-                        color: wasRemoved ? 'var(--accent-green)' : 'var(--accent-red)',
+                        color: 'var(--accent-green)',
                         fontFamily: 'var(--font-mono)',
                       }}>
-                        {wasRemoved ? '\u2705 Removed' : '\u274C Still present'}
+                        Removed
                       </td>
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>
@@ -258,11 +234,12 @@ export default function StripImageMetadata({ tool }) {
 
   return (
     <div>
-      <InfoCard description="Reads and displays all hidden EXIF metadata in your image — including GPS location, camera model, and timestamps — then removes it permanently." />
+      <InfoCard description="Shows the hidden metadata in your image, such as GPS location, author, camera and time, then makes a copy without it." />
 
       <div className="info-card" style={{ borderLeftColor: 'var(--accent-amber)', marginBottom: 'var(--space-lg)' }}>
         <p className="info-card-description" style={{ fontSize: 13 }}>
-          Required under GDPR and PIPEDA before sharing images that may contain location or identity data.
+          A phone photo usually records where and when it was taken. Remove that before you share a
+          picture that could point to a participant, a home or a field site.
         </p>
       </div>
 
@@ -338,19 +315,19 @@ export default function StripImageMetadata({ tool }) {
               marginBottom: 'var(--space-lg)',
               overflow: 'hidden',
             }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <table aria-label="Image metadata" style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ background: 'var(--bg-tertiary)' }}>
-                    <th style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Field</th>
-                    <th style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Value</th>
+                    <th scope="col" style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Field</th>
+                    <th scope="col" style={{ ...cellStyle, textAlign: 'left', color: 'var(--text-secondary)' }}>Value</th>
                   </tr>
                 </thead>
                 <tbody>
                   {METADATA_FIELDS.filter(f => metadata[f.key]).map(field => (
                     <tr key={field.key}>
-                      <td style={{ ...cellStyle, color: 'var(--text-secondary)' }}>
-                        {field.icon} {field.label}
-                      </td>
+                      <th scope="row" style={{ ...cellStyle, textAlign: 'left', fontWeight: 400, color: 'var(--text-secondary)' }}>
+                        <span aria-hidden="true">{field.icon}</span> {field.label}
+                      </th>
                       <td style={{ ...cellStyle, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
                         {metadata[field.key]}
                       </td>

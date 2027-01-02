@@ -207,30 +207,30 @@ export default function ExtractZIP({ tool, navigateTo }) {
             </div>
           )}
 
-          <div className="extract-file-table">
-            <div className="extract-file-table-header">
-              <span className="extract-col-name">Name</span>
-              <span className="extract-col-size">Size</span>
-              <span className="extract-col-date">Modified</span>
-              <span className="extract-col-action"></span>
+          <div className="extract-file-table" role="table" aria-label="Files in the archive">
+            <div className="extract-file-table-header" role="row">
+              <span className="extract-col-name" role="columnheader">Name</span>
+              <span className="extract-col-size" role="columnheader">Size</span>
+              <span className="extract-col-date" role="columnheader">Modified</span>
+              <span className="extract-col-action" role="columnheader"><span className="visually-hidden">Download</span></span>
             </div>
             {entries.map((entry) => {
               const isEncrypted = encryptedFiles.includes(entry.path);
               return (
-                <div key={entry.path} className={`extract-file-row ${isEncrypted ? 'extract-file-row--encrypted' : ''}`}>
-                  <span className="extract-col-name extract-file-name" title={entry.path}>
+                <div key={entry.path} role="row" className={`extract-file-row ${isEncrypted ? 'extract-file-row--encrypted' : ''}`}>
+                  <span role="cell" className="extract-col-name extract-file-name" title={entry.path}>
                     {entry.path}
                   </span>
-                  <span className="extract-col-size">{formatFileSize(entry.size)}</span>
-                  <span className="extract-col-date">{formatDate(entry.date)}</span>
-                  <span className="extract-col-action">
+                  <span className="extract-col-size" role="cell">{formatFileSize(entry.size)}</span>
+                  <span className="extract-col-date" role="cell">{formatDate(entry.date)}</span>
+                  <span className="extract-col-action" role="cell">
                     {isEncrypted ? (
                       <span className="extract-encrypted-badge">Encrypted</span>
                     ) : (
                       <button
                         className="extract-download-btn"
                         onClick={() => handleDownloadFile(entry)}
-                        aria-label={`Download ${entry.name}`}
+                        aria-label={`Download ${entry.path}`}
                       >
                         <Download size={14} />
                       </button>

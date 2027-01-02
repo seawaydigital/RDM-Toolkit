@@ -4,6 +4,7 @@ import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
 import ErrorCard from '../../components/ui/ErrorCard';
+import PositionFields from '../../components/ui/PositionFields';
 import { X, ZoomIn, ZoomOut } from 'lucide-react';
 import { IMAGE_VALIDATION, formatFileSize } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
@@ -69,7 +70,9 @@ export default function ImageCropper({ tool }) {
     return { x, y };
   }, [originalDimensions]);
 
-  const handleMouseDown = useCallback((e) => {
+  // Pointer events cover mouse, pen and touch.
+  const handlePointerDown = useCallback((e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     const coords = eventToImageCoords(e);
     if (!coords) return;
@@ -78,7 +81,7 @@ export default function ImageCropper({ tool }) {
     setIsDragging(true);
   }, [eventToImageCoords]);
 
-  // Listen for mouseup and mousemove on window to handle drag outside image
+  // Listen on window so a drag can run past the edge of the image
   useEffect(() => {
     if (!isDragging) return;
     const onMove = (e) => {
@@ -86,11 +89,13 @@ export default function ImageCropper({ tool }) {
       if (coords) setCropEnd(coords);
     };
     const onUp = () => setIsDragging(false);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, [isDragging, eventToImageCoords]);
 
@@ -106,6 +111,23 @@ export default function ImageCropper({ tool }) {
   }, [cropStart, cropEnd]);
 
   const cropRect = getCropRect();
+
+  // The same selection, typed. Starts from the whole image, so changing one
+  // number is enough to trim one side.
+  const fieldRect = cropRect || (originalDimensions
+    ? { x: 0, y: 0, w: originalDimensions.width, h: originalDimensions.height }
+    : null);
+
+  const handleFieldChange = (key, n) => {
+    const { width, height } = originalDimensions;
+    const next = { ...fieldRect, [key]: Math.round(n) };
+    if (key === 'x') next.w = Math.min(next.w, width - next.x);
+    if (key === 'y') next.h = Math.min(next.h, height - next.y);
+    if (key === 'w') next.w = Math.min(next.w, width - next.x);
+    if (key === 'h') next.h = Math.min(next.h, height - next.y);
+    setCropStart({ x: next.x, y: next.y });
+    setCropEnd({ x: next.x + next.w, y: next.y + next.h });
+  };
 
   const handleCrop = useCallback(async () => {
     if (!file || !cropRect || !originalDimensions) return;
@@ -184,26 +206,17 @@ export default function ImageCropper({ tool }) {
     );
   }
 
-  // Compute overlay clip path for the crop selection overlay
-  const getOverlayStyle = () => {
-    if (!cropRect || !originalDimensions || !imgRef.current) return null;
-    const imgEl = imgRef.current;
-    const rect = imgEl.getBoundingClientRect();
-    const scaleX = rect.width / originalDimensions.width;
-    const scaleY = rect.height / originalDimensions.height;
-    return {
-      left: cropRect.x * scaleX,
-      top: cropRect.y * scaleY,
-      width: cropRect.w * scaleX,
-      height: cropRect.h * scaleY,
-    };
-  };
-
-  const overlayPos = getOverlayStyle();
+  // In percentages, so the outline stays put when the preview is resized.
+  const overlayPos = cropRect && originalDimensions ? {
+    left: `${(cropRect.x / originalDimensions.width) * 100}%`,
+    top: `${(cropRect.y / originalDimensions.height) * 100}%`,
+    width: `${(cropRect.w / originalDimensions.width) * 100}%`,
+    height: `${(cropRect.h / originalDimensions.height) * 100}%`,
+  } : null;
 
   return (
     <div>
-      <InfoCard description="Crop images by drawing a selection rectangle. All processing runs in your browser — your photos never leave your machine." />
+      <InfoCard description="Crop an image by drawing a rectangle on it or typing the area to keep. All processing runs in your browser — your photos never leave your machine." />
 
       {error && <ErrorCard title="Error" message={error} />}
 
@@ -235,15 +248,17 @@ export default function ImageCropper({ tool }) {
                 display: 'inline-block',
                 cursor: 'crosshair',
                 userSelect: 'none',
+                touchAction: 'none',
+                overflow: 'hidden',
                 maxWidth: '100%',
               }}
-              onMouseDown={handleMouseDown}
+              onPointerDown={handlePointerDown}
             >
               {previewUrl && (
                 <img
                   ref={imgRef}
                   src={previewUrl}
-                  alt="Preview"
+                  alt="The image being cropped"
                   draggable={false}
                   style={{
                     maxHeight: previewSize,
@@ -255,7 +270,7 @@ export default function ImageCropper({ tool }) {
               )}
 
               {/* Dark overlay outside crop area using box-shadow technique */}
-              {overlayPos && imgRef.current && (
+              {overlayPos && (
                 <div style={{
                   position: 'absolute',
                   top: overlayPos.top,
@@ -284,56 +299,30 @@ export default function ImageCropper({ tool }) {
             </button>
           </div>
 
-          {/* Crop dimensions display */}
-          {cropRect && (
-            <div style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-md)',
-              padding: 'var(--space-md) var(--space-lg)',
-              marginBottom: 'var(--space-lg)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 'var(--space-md)',
-            }}>
-              <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
-                Selection: <strong style={{ color: 'var(--text-primary)' }}>{cropRect.w} × {cropRect.h}px</strong>
-                <span style={{ marginLeft: 12, color: 'var(--text-muted)' }}>
-                  at ({cropRect.x}, {cropRect.y})
-                </span>
-              </p>
-              <button
-                onClick={handleResetSelection}
-                style={{
-                  background: 'none',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: 'var(--space-xs) var(--space-sm)',
-                  color: 'var(--text-secondary)',
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                Reset Selection
-              </button>
-            </div>
-          )}
+          <p className="redact-editor-help" role="status">
+            {cropRect
+              ? `Keeping ${cropRect.w} × ${cropRect.h} pixels of ${originalDimensions.width} × ${originalDimensions.height}.`
+              : 'Drag on the image to choose the area to keep, or type it below.'}
+          </p>
 
-          {!cropRect && (
-            <div style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-md)',
-              padding: 'var(--space-md) var(--space-lg)',
-              marginBottom: 'var(--space-lg)',
-            }}>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: 0 }}>
-                Click and drag on the image to select the area you want to crop.
-              </p>
-            </div>
-          )}
+          <div style={{ marginBottom: 'var(--space-lg)' }}>
+            <PositionFields
+              legend="Area to keep"
+              fields={[
+                { key: 'x', label: 'From left', unit: 'px', value: fieldRect.x, min: 0, max: originalDimensions.width - 1 },
+                { key: 'y', label: 'From top', unit: 'px', value: fieldRect.y, min: 0, max: originalDimensions.height - 1 },
+                { key: 'w', label: 'Width', unit: 'px', value: fieldRect.w, min: 1, max: originalDimensions.width },
+                { key: 'h', label: 'Height', unit: 'px', value: fieldRect.h, min: 1, max: originalDimensions.height },
+              ]}
+              onChange={handleFieldChange}
+            >
+              {cropRect && (
+                <button type="button" className="tool-small-btn" onClick={handleResetSelection}>
+                  Clear selection
+                </button>
+              )}
+            </PositionFields>
+          </div>
 
           <ActionButton
             label="Crop Image"

@@ -1,40 +1,16 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check, FileText, Download, RotateCcw, CheckCircle, XCircle } from 'lucide-react';
+import { FileText, Download, RotateCcw, CheckCircle, XCircle } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ErrorCard from '../../components/ui/ErrorCard';
 import { ANY_FILE_VALIDATION, formatFileSize } from '../../utils/fileValidation';
 import { hashFile } from '../../utils/crypto';
+import { readTextFile } from '../../utils/csvEncoding';
+import { announce } from '../../utils/announce';
 
 const styles = {
-  tabs: {
-    display: 'flex',
-    gap: 0,
-    marginBottom: 'var(--space-lg)',
-    borderRadius: 'var(--radius-md)',
-    overflow: 'hidden',
-    border: '1px solid var(--border-primary)',
-  },
-  tab: {
-    flex: 1,
-    padding: 'var(--space-sm) var(--space-md)',
-    background: 'var(--bg-secondary)',
-    border: 'none',
-    color: 'var(--text-secondary)',
-    cursor: 'pointer',
-    fontSize: '0.9rem',
-    fontWeight: 500,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    transition: 'background 0.15s, color 0.15s',
-  },
-  tabActive: {
-    background: 'var(--accent-blue)',
-    color: '#fff',
-  },
   section: {
     marginBottom: 'var(--space-lg)',
   },
@@ -50,7 +26,7 @@ const styles = {
     minHeight: 120,
     padding: 'var(--space-sm)',
     background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-md)',
     color: 'var(--text-primary)',
     fontFamily: 'var(--font-mono)',
@@ -73,7 +49,7 @@ const styles = {
   th: {
     textAlign: 'left',
     padding: 'var(--space-xs) var(--space-sm)',
-    borderBottom: '2px solid var(--border-primary)',
+    borderBottom: '2px solid var(--border)',
     color: 'var(--text-secondary)',
     fontWeight: 600,
     fontSize: '0.78rem',
@@ -82,7 +58,7 @@ const styles = {
   },
   td: {
     padding: 'var(--space-xs) var(--space-sm)',
-    borderBottom: '1px solid var(--border-primary)',
+    borderBottom: '1px solid var(--border)',
     color: 'var(--text-primary)',
     verticalAlign: 'middle',
   },
@@ -104,7 +80,7 @@ const styles = {
     display: 'inline-flex',
     alignItems: 'center',
     gap: 4,
-    color: 'var(--accent-red)',
+    color: 'var(--text-danger)',
     fontWeight: 600,
     fontSize: '0.82rem',
   },
@@ -123,7 +99,7 @@ const styles = {
     gap: 4,
     padding: '2px 8px',
     background: 'transparent',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-sm)',
     color: 'var(--text-secondary)',
     cursor: 'pointer',
@@ -149,7 +125,7 @@ const styles = {
     gap: 6,
     padding: 'var(--space-xs) var(--space-md)',
     background: 'transparent',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-md)',
     color: 'var(--text-secondary)',
     cursor: 'pointer',
@@ -173,7 +149,7 @@ const styles = {
     color: 'var(--text-primary)',
   },
   fileSize: {
-    color: 'var(--text-tertiary)',
+    color: 'var(--text-muted)',
     fontSize: '0.78rem',
     marginLeft: 'auto',
   },
@@ -198,20 +174,14 @@ function parseManifest(text) {
   return entries;
 }
 
-function CopyButton({ text }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [text]);
-  return (
-    <button style={styles.copyBtn} onClick={handleCopy} title="Copy hash">
-      {copied ? <Check size={12} /> : <Copy size={12} />}
-      {copied ? 'Copied' : 'Copy'}
-    </button>
-  );
+// A browser only tells a page a file's name, never its folder, while sha256sum
+// writes the path it was given ("data/wave1.csv"). Fall back to the last part of
+// the path, unless two listed files share that name.
+function findEntry(manifest, name) {
+  const exact = manifest.find(m => m.filename === name);
+  if (exact) return exact;
+  const sameName = manifest.filter(m => m.filename.split(/[\\/]/).pop() === name);
+  return sameName.length === 1 ? sameName[0] : undefined;
 }
 
 export default function ChecksumVerifier({ tool, navigateTo }) {
@@ -233,10 +203,10 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
 
   const handleManifestFile = useCallback((selectedFiles) => {
     const file = selectedFiles[0];
-    const reader = new FileReader();
-    reader.onload = () => setManifestText(reader.result);
-    reader.onerror = () => setError('Failed to read manifest file.');
-    reader.readAsText(file);
+    // Windows PowerShell writes text files as UTF-16, so the encoding is detected.
+    readTextFile(file)
+      .then(setManifestText)
+      .catch(() => setError('Failed to read the manifest file.'));
   }, []);
 
   const handleFilesSelected = useCallback((selectedFiles) => {
@@ -251,7 +221,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       return;
     }
     if (files.length === 0) {
-      setError('Please upload files to verify.');
+      setError('Please add the files you want to verify.');
       return;
     }
     setLoading(true);
@@ -261,7 +231,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       const results = [];
       for (const file of files) {
         const computed = await hashFile(file, 'SHA-256');
-        const entry = manifest.find(m => m.filename === file.name);
+        const entry = findEntry(manifest, file.name);
         results.push({
           filename: file.name,
           size: file.size,
@@ -272,7 +242,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       }
       // Also flag manifest entries that had no matching file
       for (const entry of manifest) {
-        if (!files.find(f => f.name === entry.filename)) {
+        if (!files.some(f => findEntry(manifest, f.name) === entry)) {
           results.push({
             filename: entry.filename,
             size: null,
@@ -283,6 +253,8 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
         }
       }
       setVerifyResults(results);
+      const count = test => results.filter(test).length;
+      announce(`Verification done: ${count(r => r.match === true)} matched, ${count(r => r.match === false)} mismatched, ${count(r => r.computed === null)} missing, ${count(r => r.expected === null)} not in the manifest.`);
     } catch (e) {
       setError(e.message || 'Failed to compute hashes.');
     } finally {
@@ -302,6 +274,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
         results.push({ filename: file.name, size: file.size, hash });
       }
       setGenerateResults(results);
+      announce(`${results.length} checksum${results.length !== 1 ? 's' : ''} generated.`);
     } catch (e) {
       setError(e.message || 'Failed to compute hashes.');
     } finally {
@@ -320,11 +293,6 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
     URL.revokeObjectURL(url);
   }, [generateResults]);
 
-  const handleCopyAllHashes = useCallback(() => {
-    const content = generateResults.map(r => `${r.hash}  ${r.filename}`).join('\n');
-    navigator.clipboard.writeText(content);
-  }, [generateResults]);
-
   const matchCount = verifyResults.filter(r => r.match === true).length;
   const mismatchCount = verifyResults.filter(r => r.match === false).length;
   const missingCount = verifyResults.filter(r => r.computed === null).length;
@@ -337,19 +305,19 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       {error && <ErrorCard title="Error" message={error} />}
 
       {/* Mode tabs */}
-      <div style={styles.tabs}>
+      <div className="split-tabs" role="group" aria-label="Mode">
         <button
-          style={{ ...styles.tab, ...(mode === 'verify' ? styles.tabActive : {}) }}
+          className={`split-tab ${mode === 'verify' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'verify'}
           onClick={() => { setMode('verify'); handleReset(); }}
         >
-          <CheckCircle size={14} />
           Verify Files
         </button>
         <button
-          style={{ ...styles.tab, ...(mode === 'generate' ? styles.tabActive : {}) }}
+          className={`split-tab ${mode === 'generate' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'generate'}
           onClick={() => { setMode('generate'); handleReset(); }}
         >
-          <FileText size={14} />
           Generate Manifest
         </button>
       </div>
@@ -358,16 +326,17 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       {mode === 'verify' && verifyResults.length === 0 && (
         <>
           <div style={styles.section}>
-            <label style={styles.label}>1. Paste manifest or upload a checksum file</label>
+            <label style={styles.label} htmlFor="cv-manifest">1. Paste the manifest or open a checksum file</label>
             <textarea
+              id="cv-manifest"
               style={styles.textarea}
               value={manifestText}
               onChange={e => setManifestText(e.target.value)}
               placeholder={"e.g.\ne3b0c44298fc1c149afbf4c8996fb924...  data.csv\na7ffc6f8bf1ed76651c14756a061d662...  report.pdf"}
               spellCheck={false}
             />
-            <div style={{ marginTop: 'var(--space-xs)', fontSize: '0.8rem', color: 'var(--text-tertiary)' }}>
-              Or upload a manifest file:
+            <div style={{ marginTop: 'var(--space-xs)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              Or open a manifest file:
             </div>
             <div style={{ marginTop: 'var(--space-xs)' }}>
               <DropZone
@@ -380,7 +349,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
           </div>
 
           <div style={styles.section}>
-            <label style={styles.label}>2. Upload files to verify</label>
+            <p style={styles.label}>2. Add the files to verify</p>
             {files.length === 0 ? (
               <DropZone
                 validationConfig={ANY_FILE_VALIDATION}
@@ -414,23 +383,23 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       {/* Verify results */}
       {mode === 'verify' && verifyResults.length > 0 && (
         <div>
-          <h3 style={styles.resultsTitle}>Verification Results</h3>
+          <h2 style={styles.resultsTitle}>Verification Results</h2>
 
           <div style={styles.summaryBar}>
             {matchCount > 0 && <span style={{ color: 'var(--accent-green)' }}>{matchCount} matched</span>}
-            {mismatchCount > 0 && <span style={{ color: 'var(--accent-red)' }}>{mismatchCount} mismatched</span>}
+            {mismatchCount > 0 && <span style={{ color: 'var(--text-danger)' }}>{mismatchCount} mismatched</span>}
             {missingCount > 0 && <span style={{ color: 'var(--accent-amber)' }}>{missingCount} missing file(s)</span>}
-            {notInManifest > 0 && <span style={{ color: 'var(--text-tertiary)' }}>{notInManifest} not in manifest</span>}
+            {notInManifest > 0 && <span style={{ color: 'var(--text-muted)' }}>{notInManifest} not in manifest</span>}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
+          <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Checksum results">
             <table style={styles.table}>
               <thead>
                 <tr>
-                  <th style={styles.th}>File</th>
-                  <th style={styles.th}>Expected</th>
-                  <th style={styles.th}>Computed</th>
-                  <th style={styles.th}>Status</th>
+                  <th scope="col" style={styles.th}>File</th>
+                  <th scope="col" style={styles.th}>Expected</th>
+                  <th scope="col" style={styles.th}>Computed</th>
+                  <th scope="col" style={styles.th}>Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -438,10 +407,10 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
                   <tr key={i}>
                     <td style={styles.td}>{r.filename}</td>
                     <td style={{ ...styles.td, ...styles.hashCell }}>
-                      {r.expected ? `${r.expected.slice(0, 16)}...` : <span style={{ color: 'var(--text-tertiary)' }}>N/A</span>}
+                      {r.expected ? `${r.expected.slice(0, 16)}...` : <span style={{ color: 'var(--text-muted)' }}>N/A</span>}
                     </td>
                     <td style={{ ...styles.td, ...styles.hashCell }}>
-                      {r.computed ? `${r.computed.slice(0, 16)}...` : <span style={{ color: 'var(--text-tertiary)' }}>Not uploaded</span>}
+                      {r.computed ? `${r.computed.slice(0, 16)}...` : <span style={{ color: 'var(--text-muted)' }}>Not added</span>}
                     </td>
                     <td style={styles.td}>
                       {r.match === true && (
@@ -454,7 +423,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
                         <span style={{ color: 'var(--accent-amber)', fontSize: '0.82rem' }}>Missing</span>
                       )}
                       {r.match === null && r.expected === null && (
-                        <span style={{ color: 'var(--text-tertiary)', fontSize: '0.82rem' }}>Not in manifest</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>Not in manifest</span>
                       )}
                     </td>
                   </tr>
@@ -475,7 +444,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       {mode === 'generate' && generateResults.length === 0 && (
         <>
           <div style={styles.section}>
-            <label style={styles.label}>Upload files to generate checksums</label>
+            <p style={styles.label}>Add files to generate checksums</p>
             {files.length === 0 ? (
               <DropZone
                 validationConfig={ANY_FILE_VALIDATION}
@@ -510,16 +479,16 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
       {/* Generate results */}
       {mode === 'generate' && generateResults.length > 0 && (
         <div>
-          <h3 style={styles.resultsTitle}>SHA-256 Checksums</h3>
+          <h2 style={styles.resultsTitle}>SHA-256 Checksums</h2>
 
-          <div style={{ overflowX: 'auto' }}>
+          <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Checksum results">
             <table style={styles.table}>
               <thead>
                 <tr>
-                  <th style={styles.th}>File</th>
-                  <th style={styles.th}>Size</th>
-                  <th style={styles.th}>SHA-256 Hash</th>
-                  <th style={styles.th}></th>
+                  <th scope="col" style={styles.th}>File</th>
+                  <th scope="col" style={styles.th}>Size</th>
+                  <th scope="col" style={styles.th}>SHA-256 Hash</th>
+                  <th scope="col" style={styles.th}><span className="visually-hidden">Copy</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -529,7 +498,7 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
                     <td style={styles.td}>{formatFileSize(r.size)}</td>
                     <td style={{ ...styles.td, ...styles.hashCell }}>{r.hash}</td>
                     <td style={styles.td}>
-                      <CopyButton text={r.hash} />
+                      <CopyButton text={r.hash} what={`hash for ${r.filename}`} />
                     </td>
                   </tr>
                 ))}
@@ -541,9 +510,10 @@ export default function ChecksumVerifier({ tool, navigateTo }) {
             <button style={styles.downloadBtn} onClick={handleDownloadManifest}>
               <Download size={14} /> Download Manifest
             </button>
-            <button style={styles.copyBtn} onClick={handleCopyAllHashes}>
-              <Copy size={12} /> Copy All
-            </button>
+            <CopyButton
+              text={() => generateResults.map(r => `${r.hash}  ${r.filename}`).join('\n')}
+              label="Copy All"
+            />
             <button style={styles.startOver} onClick={handleReset}>
               <RotateCcw size={14} /> Start Over
             </button>

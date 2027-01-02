@@ -409,14 +409,14 @@ export default function PdfPageInspector({ navigateTo }) {
         />
       )}
 
-      {loading && <p style={{ color: 'var(--text-secondary)', marginTop: 16 }}>Inspecting pages…</p>}
+      {loading && <p role="status" style={{ color: 'var(--text-secondary)', marginTop: 16 }}>Inspecting pages…</p>}
 
       {file && !loading && summary && (
         <>
           <div className="tool-file-preview">
             <span className="tool-file-name">{file.name}</span>
-            <button className="tool-file-remove" onClick={handleRemove}>
-              × Remove
+            <button className="tool-file-remove" onClick={handleRemove} aria-label="Remove file">
+              <span aria-hidden="true">×</span> Remove
             </button>
           </div>
 
@@ -426,15 +426,17 @@ export default function PdfPageInspector({ navigateTo }) {
                 ? `${summary.pageCount} page${summary.pageCount !== 1 ? 's' : ''} · All ${summary.dominantLabel}`
                 : `${summary.pageCount} pages · ${summary.distinctSizes} different sizes`}
             </span>
-            <div className="pi-units-toggle">
+            <div className="pi-units-toggle" role="group" aria-label="Units">
               <button
                 className={`pi-units-btn${units === 'in' ? ' pi-units-btn--active' : ''}`}
+                aria-pressed={units === 'in'}
                 onClick={() => handleUnitsToggle('in')}
-              >in</button>
+              >in<span className="visually-hidden"> (inches)</span></button>
               <button
                 className={`pi-units-btn${units === 'mm' ? ' pi-units-btn--active' : ''}`}
+                aria-pressed={units === 'mm'}
                 onClick={() => handleUnitsToggle('mm')}
-              >mm</button>
+              >mm<span className="visually-hidden"> (millimetres)</span></button>
             </div>
           </div>
 
@@ -454,10 +456,10 @@ export default function PdfPageInspector({ navigateTo }) {
           {hasFormFields && (
             <div className="pi-form-warning">
               <div className="pi-form-warning-header">
-                ⚠ This PDF contains interactive form fields or signature areas
+                <span aria-hidden="true">⚠</span> This PDF contains interactive form fields or signature areas
               </div>
               <p className="pi-form-warning-body">
-                Resizing may cause form fields and signature boxes to appear misaligned in the output. For best results, flatten the form first by using <strong>File &rarr; Print &rarr; Microsoft Print to PDF</strong> (or Save as PDF on Mac), then load the flattened PDF here to resize.
+                Resizing may cause form fields and signature boxes to appear misaligned in the output. For best results, flatten the form first by using <strong>File, Print, Microsoft Print to PDF</strong> (or Save as PDF on Mac), then load the flattened PDF here to resize.
               </p>
             </div>
           )}
@@ -468,15 +470,16 @@ export default function PdfPageInspector({ navigateTo }) {
               onClick={() => setResizeOpen(o => !o)}
               aria-expanded={resizeOpen}
             >
-              {resizeOpen ? '▲' : '▼'} Resize Pages
+              <span aria-hidden="true">{resizeOpen ? '▲' : '▼'}</span> Resize Pages
             </button>
 
             {resizeOpen && (
               <div className="pi-resize-body">
                 <div className="pi-resize-row">
-                  <label className="pi-resize-label">Target format</label>
+                  <label className="pi-resize-label" htmlFor="pi-target">Target size</label>
                   <div className="pi-resize-controls">
                     <select
+                      id="pi-target"
                       className="tool-option-select"
                       value={targetFormat}
                       onChange={e => setTargetFormat(e.target.value)}
@@ -496,6 +499,7 @@ export default function PdfPageInspector({ navigateTo }) {
                         <input
                           type="number"
                           className="pi-dim-input"
+                          aria-label={`Width in ${units === 'mm' ? 'millimetres' : 'inches'}`}
                           placeholder={`W (${units})`}
                           value={customW}
                           min="1"
@@ -506,6 +510,7 @@ export default function PdfPageInspector({ navigateTo }) {
                         <input
                           type="number"
                           className="pi-dim-input"
+                          aria-label={`Height in ${units === 'mm' ? 'millimetres' : 'inches'}`}
                           placeholder={`H (${units})`}
                           value={customH}
                           min="1"
@@ -519,8 +524,8 @@ export default function PdfPageInspector({ navigateTo }) {
                 </div>
 
                 <div className="pi-resize-row">
-                  <label className="pi-resize-label">Method</label>
-                  <div className="pi-resize-method">
+                  <span className="pi-resize-label" id="pi-method">Method</span>
+                  <div className="pi-resize-method" role="radiogroup" aria-labelledby="pi-method">
                     {[
                       { value: 'scale', label: 'Scale', desc: 'Stretch content to fill new size' },
                       { value: 'crop', label: 'Crop', desc: 'Trim edges to fit new size' },
@@ -542,8 +547,8 @@ export default function PdfPageInspector({ navigateTo }) {
                 </div>
 
                 <div className="pi-resize-row">
-                  <label className="pi-resize-label">Pages</label>
-                  <div className="pi-resize-range">
+                  <span className="pi-resize-label" id="pi-pages">Pages</span>
+                  <div className="pi-resize-range" role="radiogroup" aria-labelledby="pi-pages">
                     <label className="pi-range-option">
                       <input
                         type="radio"
@@ -572,12 +577,14 @@ export default function PdfPageInspector({ navigateTo }) {
                         <input
                           type="text"
                           className="pi-range-input"
+                          aria-label={`Pages to resize, for example 1-3, 5. The PDF has ${summary?.pageCount} pages.`}
+                          aria-invalid={pageRangeError ? true : undefined}
                           placeholder={`e.g. 1-3, 5 (of ${summary?.pageCount})`}
                           value={pageRangeInput}
                           onChange={e => handlePageRangeInput(e.target.value)}
                         />
                         {pageRangeError && (
-                          <div className="pi-range-error">{pageRangeError}</div>
+                          <div className="pi-range-error" role="status">{pageRangeError}</div>
                         )}
                       </div>
                     )}

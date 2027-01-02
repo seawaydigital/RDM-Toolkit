@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { PDFDocument, rgb, degrees } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
+import { assertPrintable } from '../../utils/pdfText';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -11,6 +12,8 @@ import { PDF_VALIDATION, validatePDFHeader, formatFileSize } from '../../utils/f
 import { buildOutputFilename } from '../../utils/filename';
 import { renderPageThumbnail, loadPdfDocument, loadPdfLibDocument, pdfHasFormFields, destroyPdfDocument } from '../../utils/pdfThumbnails';
 import { FormFieldsNotice } from '../../components/ui/ToolCaveats';
+import ToggleGroup from '../../components/ui/ToggleGroup';
+import { pageView, centredStart } from '../../utils/pageView';
 
 const FONT_SIZES = [24, 36, 48, 72];
 const COLORS = {
@@ -98,23 +101,24 @@ export default function PDFWatermark({ tool, navigateTo }) {
       }
 
       const font = await pdfDoc.embedFont('Helvetica');
+      assertPrintable(font, watermarkText);
       const pages = pdfDoc.getPages();
       const [r, g, b] = COLORS[color].value;
       const rotDeg = ROTATIONS[rotation].degrees;
 
       for (const page of pages) {
-        const { width, height } = page.getSize();
+        const view = pageView(page);
         const textWidth = font.widthOfTextAtSize(watermarkText, fontSize);
-        const textHeight = fontSize;
+        // Capital letters stand about 0.7 of the font size above the baseline.
+        const start = centredStart(view, textWidth, fontSize * 0.7, rotDeg);
 
         page.drawText(watermarkText, {
-          x: (width - textWidth) / 2,
-          y: (height - textHeight) / 2,
+          ...view.toPage(start.left, start.bottom),
           size: fontSize,
           font,
           color: rgb(r, g, b),
           opacity,
-          rotate: degrees(rotDeg),
+          rotate: degrees(view.rotation + rotDeg),
         });
       }
 
@@ -123,39 +127,48 @@ export default function PDFWatermark({ tool, navigateTo }) {
       const url = URL.createObjectURL(blob);
       const filename = buildOutputFilename(file.name, 'watermarked', 'pdf');
 
+      // Show the finished first page, so the watermark can be checked here.
+      let preview = null;
+      try {
+        const outDoc = await loadPdfDocument(resultBytes.slice());
+        preview = await renderPageThumbnail(outDoc, 1);
+        destroyPdfDocument(outDoc);
+      } catch (e) {
+        console.error('Result preview failed:', e);
+      }
+
       setResult({
         filename,
         originalSize: file.size,
         resultSize: resultBytes.byteLength,
         downloadUrl: url,
+        preview,
       });
     } catch (e) {
-      console.error('[PDFWatermark]', e);
-      setError('Something went wrong while adding the watermark. Please try again.');
+      if (!e?.userMessage) console.error('[PDFWatermark]', e);
+      setError(e?.userMessage || 'Something went wrong while adding the watermark. Please try again.');
     } finally {
       setLoading(false);
     }
   }, [fileBytes, file, watermarkText, fontSize, color, opacity, rotation]);
 
   const handleRemoveFile = useCallback(() => {
-    if (thumbnail) URL.revokeObjectURL(thumbnail);
     if (pdfJsDocRef.current) { destroyPdfDocument(pdfJsDocRef.current); pdfJsDocRef.current = null; }
     setFile(null);
     setFileBytes(null);
     setThumbnail(null);
     setError(null);
-  }, [thumbnail]);
+  }, []);
 
   const handleStartOver = useCallback(() => {
     if (result?.downloadUrl) URL.revokeObjectURL(result.downloadUrl);
-    if (thumbnail) URL.revokeObjectURL(thumbnail);
     if (pdfJsDocRef.current) { destroyPdfDocument(pdfJsDocRef.current); pdfJsDocRef.current = null; }
     setFile(null);
     setFileBytes(null);
     setThumbnail(null);
     setResult(null);
     setError(null);
-  }, [result, thumbnail]);
+  }, [result]);
 
   if (result) {
     return (
@@ -168,11 +181,11 @@ export default function PDFWatermark({ tool, navigateTo }) {
           downloadUrl={result.downloadUrl}
           onStartOver={handleStartOver}
           preview={
-            thumbnail ? (
+            result.preview ? (
               <img
-                src={thumbnail}
-                alt="First page preview"
-                style={{ maxHeight: 200, borderRadius: 'var(--radius-sm)' }}
+                src={result.preview}
+                alt="First page with the watermark"
+                style={{ maxHeight: 320, borderRadius: 'var(--radius-sm)' }}
               />
             ) : null
           }
@@ -184,7 +197,7 @@ export default function PDFWatermark({ tool, navigateTo }) {
   return (
     <div>
       <InfoCard
-        description="Add a text watermark to every page of your PDF. Choose the text, size, color, opacity and rotation. Your file never leaves your browser."
+        description="Add a text watermark to every page of your PDF. Choose the text, size, colour, opacity and rotation. Your file never leaves your browser."
       />
 
       {error === '__encrypted__' ? (
@@ -244,10 +257,10 @@ export default function PDFWatermark({ tool, navigateTo }) {
               Watermark Options
             </p>
 
-            {/* Text */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Text</label>
+              <label htmlFor="watermark-text" className="toggle-group-label">Text</label>
               <input
+                id="watermark-text"
                 type="text"
                 value={watermarkText}
                 onChange={e => setWatermarkText(e.target.value)}
@@ -260,87 +273,42 @@ export default function PDFWatermark({ tool, navigateTo }) {
               />
             </div>
 
-            {/* Font size */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Font Size</label>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-                {FONT_SIZES.map(s => (
-                  <button
-                    key={s}
-                    onClick={() => setFontSize(s)}
-                    style={{
-                      padding: '5px 12px', fontSize: 12, fontWeight: 500,
-                      borderRadius: 'var(--radius-sm)',
-                      background: fontSize === s ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                      color: fontSize === s ? '#0F172A' : 'var(--text-primary)',
-                      border: fontSize === s ? 'none' : '1px solid var(--border)',
-                    }}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ToggleGroup
+              label="Font size (pt)"
+              options={FONT_SIZES.map(s => ({ value: s, label: s }))}
+              value={fontSize}
+              onChange={setFontSize}
+            />
+            <ToggleGroup
+              label="Colour"
+              options={Object.entries(COLORS).map(([value, { label }]) => ({ value, label }))}
+              value={color}
+              onChange={setColor}
+            />
 
-            {/* Color */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Color</label>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-                {Object.entries(COLORS).map(([key, { label }]) => (
-                  <button
-                    key={key}
-                    onClick={() => setColor(key)}
-                    style={{
-                      padding: '5px 12px', fontSize: 12, fontWeight: 500,
-                      borderRadius: 'var(--radius-sm)',
-                      background: color === key ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                      color: color === key ? '#0F172A' : 'var(--text-primary)',
-                      border: color === key ? 'none' : '1px solid var(--border)',
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Opacity */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Opacity: {opacity.toFixed(2)}
+              <label htmlFor="watermark-opacity" className="toggle-group-label">
+                Opacity: {Math.round(opacity * 100)}%
               </label>
               <input
+                id="watermark-opacity"
                 type="range"
                 min="0.1"
                 max="0.5"
                 step="0.05"
                 value={opacity}
+                aria-valuetext={`${Math.round(opacity * 100)}%`}
                 onChange={e => setOpacity(parseFloat(e.target.value))}
                 style={{ width: '100%', accentColor: 'var(--accent-cyan)' }}
               />
             </div>
 
-            {/* Rotation */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rotation</label>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-                {Object.entries(ROTATIONS).map(([key, { label }]) => (
-                  <button
-                    key={key}
-                    onClick={() => setRotation(key)}
-                    style={{
-                      padding: '5px 12px', fontSize: 12, fontWeight: 500,
-                      borderRadius: 'var(--radius-sm)',
-                      background: rotation === key ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                      color: rotation === key ? '#0F172A' : 'var(--text-primary)',
-                      border: rotation === key ? 'none' : '1px solid var(--border)',
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ToggleGroup
+              label="Rotation"
+              options={Object.entries(ROTATIONS).map(([value, { label }]) => ({ value, label }))}
+              value={rotation}
+              onChange={setRotation}
+            />
           </div>
 
           {hasFormFields && <FormFieldsNotice action="watermarking" />}

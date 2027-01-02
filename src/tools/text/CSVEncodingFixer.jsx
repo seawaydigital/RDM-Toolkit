@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { Download, X } from 'lucide-react';
 import InfoCard from '../../components/ui/InfoCard';
+import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
 import ErrorCard from '../../components/ui/ErrorCard';
 import { buildOutputFilename } from '../../utils/filename';
@@ -55,6 +56,7 @@ export default function CSVEncodingFixer({ tool }) {
       setFixedText(text);
       const lines = text.split('\n').slice(0, 6);
       setFixedPreview(lines);
+      announce('Re-encoded as UTF-8. Check the preview, then download the file.');
     } catch {
       setError('Failed to re-encode the file. Please try a different file.');
     }
@@ -111,7 +113,7 @@ export default function CSVEncodingFixer({ tool }) {
         <div className="csv-encoding-panel">
           <div className="csv-encoding-info">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 className="csv-encoding-title">File: {file.name}</h3>
+              <h2 className="csv-encoding-title">File: {file.name}</h2>
               <button className="tool-file-remove" onClick={handleRemoveFile} aria-label="Remove file">
                 <X size={14} />
                 Remove
@@ -147,9 +149,9 @@ export default function CSVEncodingFixer({ tool }) {
 
           {preview && (
             <div className="csv-encoding-preview" tabIndex={0} role="region" aria-label="Original preview">
-              <h4 className="csv-encoding-preview-title">
+              <h3 className="csv-encoding-preview-title">
                 {detectedEncoding.needsFix ? 'How UTF-8 software reads it now (first rows)' : 'Preview (first rows)'}
-              </h4>
+              </h3>
               <div className="csv-encoding-preview-table">
                 {preview.map((line, i) => (
                   <div key={i} className="csv-encoding-preview-row">
@@ -169,9 +171,9 @@ export default function CSVEncodingFixer({ tool }) {
 
           {fixedPreview && (
             <div className="csv-encoding-preview" style={{ borderLeftColor: 'var(--accent-green)' }} tabIndex={0} role="region" aria-label="Fixed preview">
-              <h4 className="csv-encoding-preview-title" style={{ color: 'var(--accent-green)' }}>
+              <h3 className="csv-encoding-preview-title" style={{ color: 'var(--accent-green)' }}>
                 Fixed Preview (UTF-8)
-              </h4>
+              </h3>
               <div className="csv-encoding-preview-table">
                 {fixedPreview.map((line, i) => (
                   <div key={i} className="csv-encoding-preview-row">

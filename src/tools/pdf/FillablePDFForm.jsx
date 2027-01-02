@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { PDFDocument, StandardFonts, rgb, PDFName, PDFNumber, PDFString } from '@cantoo/pdf-lib';
+import { PDFDocument, StandardFonts, rgb, degrees, PDFName, PDFNumber, PDFString } from '@cantoo/pdf-lib';
 import {
   X,
   Type,
@@ -15,6 +15,7 @@ import {
   Minimize2,
 } from 'lucide-react';
 import InfoCard from '../../components/ui/InfoCard';
+import { assertPrintable } from '../../utils/pdfText';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -22,10 +23,14 @@ import ErrorCard from '../../components/ui/ErrorCard';
 import EncryptedPDFError from '../../components/ui/EncryptedPDFError';
 import { PDF_VALIDATION, validatePDFHeader } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
+import { pageView } from '../../utils/pageView';
+import PositionFields from '../../components/ui/PositionFields';
+import { useModalFocus } from '../../hooks/useModalFocus';
+import { announce } from '../../utils/announce';
 import { renderPageThumbnail, loadPdfDocument, loadPdfLibDocument, destroyPdfDocument } from '../../utils/pdfThumbnails';
 
 const DESCRIPTION =
-  'Turn a flat PDF into a fillable form. Add text fields, checkboxes, radio buttons, dropdowns, and signature boxes by clicking on the page. Everything runs in your browser — your file is never uploaded.';
+  'Turn a flat PDF into a fillable form. Add text fields, checkboxes, radio buttons, dropdowns, and signature boxes wherever you need them on the page. Everything runs in your browser — your file is never uploaded.';
 
 const LIMITATIONS = [
   'Only works on flat PDFs without existing form fields',
@@ -79,6 +84,9 @@ export default function FillablePDFForm({ tool, navigateTo }) {
   const dragStateRef = useRef(null);
   const pageColumnRef = useRef(null);
   const editorRef = useRef(null);
+  const nameFieldRef = useRef(null);
+  const fieldListRef = useRef(null);
+  const placedByKeyboard = useRef(false);
 
   const firstPage = pages[0];
   const isLandscape = firstPage ? firstPage.pdfWidth > firstPage.pdfHeight : false;
@@ -104,25 +112,28 @@ export default function FillablePDFForm({ tool, navigateTo }) {
     return () => ro.disconnect();
   }, [autoFit, pages, currentPageIdx, fullscreen, isLandscape]);
 
-  // Escape exits fullscreen / cancels placement.
+  // Escape cancels placing a field. Fullscreen handles its own Escape below.
   useEffect(() => {
+    if (!activeTool || fullscreen) return;
     function onKey(e) {
-      if (e.key === 'Escape') {
-        if (activeTool) setActiveTool(null);
-        else if (fullscreen) setFullscreen(false);
-      }
+      if (e.key === 'Escape') setActiveTool(null);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTool, fullscreen]);
 
-  // Lock body scroll while in fullscreen.
+  // Fullscreen covers the rest of the page, so it behaves as a dialog.
+  useModalFocus(editorRef, {
+    active: fullscreen,
+    onClose: () => (activeTool ? setActiveTool(null) : setFullscreen(false)),
+  });
+
+  // After placing a field from the keyboard, go to its name.
   useEffect(() => {
-    if (!fullscreen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [fullscreen]);
+    if (!placedByKeyboard.current || !selectedFieldId) return;
+    placedByKeyboard.current = false;
+    nameFieldRef.current?.focus();
+  }, [selectedFieldId]);
 
   const handleFilesSelected = useCallback(async ([f]) => {
     setError(null);
@@ -203,48 +214,62 @@ export default function FillablePDFForm({ tool, navigateTo }) {
 
   // Page-area click → place a new field of the active type
   function handlePageClick(e) {
-    if (!activeTool) return;
-    const wrap = pageWrapRef.current;
-    if (!wrap) return;
-
-    const rect = wrap.getBoundingClientRect();
-    const cssX = e.clientX - rect.left;
-    const cssY = e.clientY - rect.top;
-
+    if (!activeTool || !pageWrapRef.current) return;
+    const rect = pageWrapRef.current.getBoundingClientRect();
     const page = pages[currentPageIdx];
-    const cssToPdfX = page.pdfWidth / rect.width;
-    const cssToPdfY = page.pdfHeight / rect.height;
+    // CSS y grows downward; field positions are measured up from the bottom.
+    placeField(
+      (e.clientX - rect.left) * (page.pdfWidth / rect.width),
+      page.pdfHeight - (e.clientY - rect.top) * (page.pdfHeight / rect.height),
+    );
+  }
 
-    const def = FIELD_TYPES.find(t => t.id === activeTool);
-    const widthPt = def.defaultW;
-    const heightPt = def.defaultH;
+  // The keyboard route: put the field in the middle of the page, then move it
+  // with the position fields.
+  function handlePlaceInMiddle() {
+    const page = pages[currentPageIdx];
+    const label = FIELD_TYPES.find(t => t.id === activeTool).label;
+    placedByKeyboard.current = true;
+    placeField(page.pdfWidth / 2, page.pdfHeight / 2);
+    announce(`${label} added in the middle of page ${currentPageIdx + 1}.`);
+  }
 
-    // Center field at click point, in PDF coords
-    let xPt = cssX * cssToPdfX - widthPt / 2;
-    // CSS y grows downward; PDF y grows upward — flip and offset by height
-    let yPt = page.pdfHeight - cssY * cssToPdfY - heightPt / 2;
-
-    xPt = Math.max(0, Math.min(page.pdfWidth - widthPt, xPt));
-    yPt = Math.max(0, Math.min(page.pdfHeight - heightPt, yPt));
-
-    const sameTypeOnPage = fields.filter(fd => fd.type === activeTool).length;
+  // Adds a field centred on a point, kept inside the page.
+  function placeField(centreX, centreY) {
+    const page = pages[currentPageIdx];
+    const { defaultW: width, defaultH: height } = FIELD_TYPES.find(t => t.id === activeTool);
+    const sameType = fields.filter(fd => fd.type === activeTool).length;
     const newField = {
       id: uid(),
       type: activeTool,
       pageIdx: currentPageIdx,
-      x: xPt,
-      y: yPt,
-      width: widthPt,
-      height: heightPt,
-      name: defaultName(activeTool, sameTypeOnPage),
+      x: Math.max(0, Math.min(page.pdfWidth - width, centreX - width / 2)),
+      y: Math.max(0, Math.min(page.pdfHeight - height, centreY - height / 2)),
+      width,
+      height,
+      name: defaultName(activeTool, sameType),
       defaultValue: '',
-      options: activeTool === 'radio' || activeTool === 'dropdown' ? ['Option 1', 'Option 2'] : null,
+      // Kept as typed, one option per line, and split up when the PDF is made.
+      optionsText: activeTool === 'dropdown' ? 'Option 1\nOption 2' : '',
       groupName: activeTool === 'radio' ? 'RadioGroup1' : null,
       multiline: false,
     };
     setFields(prev => [...prev, newField]);
     setSelectedFieldId(newField.id);
     setActiveTool(null);
+  }
+
+  // Position fields: distances from the top-left corner, in points.
+  function moveField(field, key, n) {
+    const page = pages[field.pageIdx];
+    const top = page.pdfHeight - field.y - field.height;
+    if (key === 'left') updateField(field.id, { x: Math.min(n, page.pdfWidth - field.width) });
+    if (key === 'top') updateField(field.id, { y: Math.max(0, page.pdfHeight - n - field.height) });
+    if (key === 'width') updateField(field.id, { width: Math.min(n, page.pdfWidth - field.x) });
+    if (key === 'height') {
+      const height = Math.min(n, page.pdfHeight - top);
+      updateField(field.id, { height, y: page.pdfHeight - top - height });
+    }
   }
 
   // Field interactions: drag to move, drag corner to resize
@@ -303,11 +328,13 @@ export default function FillablePDFForm({ tool, navigateTo }) {
     function onUp() {
       dragStateRef.current = null;
     }
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, []);
 
@@ -334,6 +361,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
 
       const form = pdfDoc.getForm();
       const helv = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      assertPrintable(helv, ...fields.flatMap(fd => [fd.defaultValue, fd.type === 'dropdown' ? fd.optionsText : '']));
       const docPages = pdfDoc.getPages();
 
       // Group radios by groupName so they form a single group
@@ -355,11 +383,17 @@ export default function FillablePDFForm({ tool, navigateTo }) {
       for (const fd of fields) {
         const page = docPages[fd.pageIdx];
         if (!page) continue;
+        // Field positions are on the page as shown; turn them into the page's
+        // own coordinates, which differ on rotated and cropped pages.
+        const view = pageView(page);
+        const unit = view.width / pages[fd.pageIdx].pdfWidth;
+        const width = fd.width * unit;
+        const height = fd.height * unit;
         const opts = {
-          x: fd.x,
-          y: fd.y,
-          width: fd.width,
-          height: fd.height,
+          ...view.toPage(fd.x * unit, fd.y * unit),
+          width,
+          height,
+          rotate: degrees(view.rotation),
           borderColor: rgb(0.4, 0.4, 0.4),
           borderWidth: 1,
         };
@@ -374,8 +408,9 @@ export default function FillablePDFForm({ tool, navigateTo }) {
           cb.addToPage(page, opts);
         } else if (fd.type === 'dropdown') {
           const dd = form.createDropdown(uniqueName(fd.name));
-          dd.addOptions(fd.options || []);
-          if (fd.defaultValue && fd.options?.includes(fd.defaultValue)) {
+          const options = fd.optionsText.split('\n').map(s => s.trim()).filter(Boolean);
+          dd.addOptions(options);
+          if (options.includes(fd.defaultValue)) {
             dd.select(fd.defaultValue);
           }
           dd.addToPage(page, { ...opts, font: helv });
@@ -403,8 +438,11 @@ export default function FillablePDFForm({ tool, navigateTo }) {
           // nothing for the widget (they don't fall back to /BS + /MK like Adobe
           // does). We build a minimal Form XObject that paints a light panel with
           // a gray border so the box is visible in every viewer.
-          const w = fd.width;
-          const h = fd.height;
+          const a = view.toPage(fd.x * unit, fd.y * unit);
+          const b = view.toPage((fd.x + fd.width) * unit, (fd.y + fd.height) * unit);
+          const rect = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
+          const w = rect[2] - rect[0];
+          const h = rect[3] - rect[1];
           const apOps =
             `q\n` +
             `0.95 0.95 0.95 rg\n` +
@@ -430,11 +468,11 @@ export default function FillablePDFForm({ tool, navigateTo }) {
             Subtype: 'Widget',
             FT: 'Sig',
             T: PDFString.of(uniqueName(fd.name)),
-            Rect: [fd.x, fd.y, fd.x + fd.width, fd.y + fd.height],
+            Rect: rect,
             F: 4,
             P: page.ref,
             BS: ctx.obj({ W: 1, S: 'S' }),
-            MK: ctx.obj({ BC: [0.4, 0.4, 0.4], BG: [0.95, 0.95, 0.95] }),
+            MK: ctx.obj({ R: view.rotation, BC: [0.4, 0.4, 0.4], BG: [0.95, 0.95, 0.95] }),
             AP: ctx.obj({ N: apRef }),
           });
           const widgetRef = ctx.register(widgetDict);
@@ -456,8 +494,8 @@ export default function FillablePDFForm({ tool, navigateTo }) {
         downloadUrl: url,
       });
     } catch (e) {
-      console.error('Form generation failed:', e);
-      setError('Something went wrong while generating the fillable PDF. Please try again.');
+      if (!e?.userMessage) console.error('Form generation failed:', e);
+      setError(e?.userMessage || 'Something went wrong while generating the fillable PDF. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -499,7 +537,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
       {encryptedError && <EncryptedPDFError onNavigate={navigateTo} />}
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}
@@ -512,15 +550,18 @@ export default function FillablePDFForm({ tool, navigateTo }) {
       {file && page && (
         <div
           ref={editorRef}
+          role={fullscreen ? 'dialog' : undefined}
+          aria-modal={fullscreen || undefined}
+          aria-label={fullscreen ? 'Form editor, full screen' : undefined}
           className={`ff-editor ${isLandscape ? 'ff-editor--landscape' : 'ff-editor--portrait'} ${fullscreen ? 'ff-editor--fullscreen' : ''}`}
         >
           <div className="ff-page-column" ref={pageColumnRef}>
-            <div className="ff-toolbar">
+            <div className="ff-toolbar" role="group" aria-label="Field to add">
               <button
                 className={`ff-tool-btn ${activeTool === null ? 'ff-tool-btn--active' : ''}`}
                 onClick={() => setActiveTool(null)}
                 type="button"
-                aria-label="Select / move tool"
+                aria-pressed={activeTool === null}
               >
                 <MousePointer size={16} />
                 Select
@@ -536,6 +577,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                       setSelectedFieldId(null);
                     }}
                     type="button"
+                    aria-pressed={activeTool === t.id}
                   >
                     <Icon size={16} />
                     {t.label}
@@ -547,11 +589,11 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                 className="ff-tool-btn"
                 onClick={() => setFullscreen(f => !f)}
                 type="button"
-                aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
+                aria-pressed={fullscreen}
+                title={fullscreen ? 'Exit full screen (Esc)' : 'Full screen'}
               >
                 {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                {fullscreen ? 'Exit' : 'Fullscreen'}
+                Full screen
               </button>
               {!fullscreen && (
                 <button className="tool-file-remove" onClick={handleRemoveFile} aria-label="Remove file">
@@ -570,7 +612,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
               >
                 <ChevronLeft size={16} />
               </button>
-              <span className="ff-page-meta-text">
+              <span className="ff-page-meta-text" role="status">
                 Page {currentPageIdx + 1} of {pages.length}
                 {fieldsOnPage.length > 0 && ` — ${fieldsOnPage.length} field${fieldsOnPage.length === 1 ? '' : 's'}`}
               </span>
@@ -599,6 +641,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                   max={2.5}
                   step={0.1}
                   value={previewScale}
+                  aria-valuetext={`${Math.round(previewScale * 100)}%`}
                   onChange={e => {
                     setAutoFit(false);
                     setPreviewScale(Number(e.target.value));
@@ -609,13 +652,18 @@ export default function FillablePDFForm({ tool, navigateTo }) {
             </div>
 
             {activeTool && (
-              <p className="ff-hint">
-                Click on the page to drop a {FIELD_TYPES.find(t => t.id === activeTool).label.toLowerCase()}.
-                Press Esc or click Select to cancel.
-              </p>
+              <div className="ff-hint">
+                <p>
+                  Click the page where the {FIELD_TYPES.find(t => t.id === activeTool).label.toLowerCase()} should
+                  go, or put it in the middle and set its position afterwards. Press Esc to cancel.
+                </p>
+                <button type="button" className="tool-small-btn" onClick={handlePlaceInMiddle}>
+                  Put it in the middle of the page
+                </button>
+              </div>
             )}
 
-            <div className="ff-page-shell">
+            <div className="ff-page-shell" tabIndex={0} role="region" aria-label={`Page ${currentPageIdx + 1} preview`}>
               <div
                 ref={pageWrapRef}
                 className={`ff-page-wrap ${activeTool ? 'ff-page-wrap--placing' : ''}`}
@@ -627,7 +675,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
               >
                 <img
                   src={page.thumbnail}
-                  alt={`Page ${currentPageIdx + 1}`}
+                  alt={`Page ${currentPageIdx + 1} of the PDF`}
                   className="ff-page-img"
                   draggable={false}
                 />
@@ -642,7 +690,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                       key={fd.id}
                       className={`ff-field ff-field--${fd.type} ${isSelected ? 'ff-field--selected' : ''}`}
                       style={{ left: cssX, top: cssY, width: cssW, height: cssH }}
-                      onMouseDown={(e) => startDrag(e, fd, 'move')}
+                      onPointerDown={(e) => startDrag(e, fd, 'move')}
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedFieldId(fd.id);
@@ -658,16 +706,15 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                               e.stopPropagation();
                               deleteField(fd.id);
                             }}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            aria-label="Delete field"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            aria-label={`Delete ${fd.name}`}
                             type="button"
                           >
                             <Trash2 size={12} />
                           </button>
                           <div
                             className="ff-field-resize"
-                            onMouseDown={(e) => startDrag(e, fd, 'resize')}
-                            aria-label="Resize"
+                            onPointerDown={(e) => startDrag(e, fd, 'resize')}
                           />
                         </>
                       )}
@@ -687,15 +734,19 @@ export default function FillablePDFForm({ tool, navigateTo }) {
             )}
           </div>
 
-          <aside className="ff-side-rail">
+          <div className="ff-side-rail">
             <div className="ff-side-rail-inner">
               {selectedField ? (
                 <div className="ff-props">
                   <div className="ff-props-header">
-                    <strong>Field properties</strong>
+                    <h2 className="ff-props-title">Field properties</h2>
                     <button
                       className="ff-props-delete"
-                      onClick={() => deleteField(selectedField.id)}
+                      onClick={() => {
+                        announce(`${selectedField.name} deleted.`);
+                        deleteField(selectedField.id);
+                        fieldListRef.current?.focus();
+                      }}
                       type="button"
                     >
                       <Trash2 size={14} />
@@ -706,6 +757,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                     <label className="ff-prop">
                       <span>Field name</span>
                       <input
+                        ref={nameFieldRef}
                         type="text"
                         value={selectedField.name}
                         onChange={e => updateField(selectedField.id, { name: e.target.value })}
@@ -757,29 +809,62 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                         <span>Options (one per line)</span>
                         <textarea
                           rows={4}
-                          value={(selectedField.options || []).join('\n')}
-                          onChange={e =>
-                            updateField(selectedField.id, {
-                              options: e.target.value.split('\n').map(s => s.trim()).filter(Boolean),
-                            })
-                          }
+                          value={selectedField.optionsText}
+                          onChange={e => updateField(selectedField.id, { optionsText: e.target.value })}
                         />
                       </label>
                     )}
                   </div>
+                  <PositionFields
+                    key={selectedField.id}
+                    legend="Position and size (72 points = 1 inch)"
+                    fields={(() => {
+                      const p = pages[selectedField.pageIdx];
+                      const round = (n) => Math.round(n * 10) / 10;
+                      return [
+                        { key: 'left', label: 'From left', unit: 'pt', value: round(selectedField.x), min: 0, max: Math.floor(p.pdfWidth) },
+                        { key: 'top', label: 'From top', unit: 'pt', value: round(p.pdfHeight - selectedField.y - selectedField.height), min: 0, max: Math.floor(p.pdfHeight) },
+                        { key: 'width', label: 'Width', unit: 'pt', value: round(selectedField.width), min: MIN_FIELD_W, max: Math.floor(p.pdfWidth) },
+                        { key: 'height', label: 'Height', unit: 'pt', value: round(selectedField.height), min: MIN_FIELD_H, max: Math.floor(p.pdfHeight) },
+                      ];
+                    })()}
+                    onChange={(key, n) => moveField(selectedField, key, n)}
+                  />
                 </div>
               ) : (
                 <div className="ff-rail-empty">
-                  <p className="ff-rail-empty-title">No field selected</p>
+                  <h2 className="ff-rail-empty-title">No field selected</h2>
                   <p className="ff-rail-empty-body">
-                    Pick a field type from the toolbar and click anywhere on the page to drop it,
-                    or click an existing field to edit its properties here.
+                    Choose a field type above the page to add one, or choose a field you have already
+                    added to edit it here.
                   </p>
-                  {fields.length > 0 && (
-                    <p className="ff-rail-empty-count">
-                      {fields.length} field{fields.length === 1 ? '' : 's'} placed across the document.
-                    </p>
-                  )}
+                </div>
+              )}
+
+              {fields.length > 0 && (
+                <div className="ff-field-list" ref={fieldListRef} tabIndex={-1}>
+                  <h2 className="ff-props-title">Fields added ({fields.length})</h2>
+                  <ul>
+                    {fields.map(fd => (
+                      <li key={fd.id}>
+                        <button
+                          type="button"
+                          className="ff-field-list-btn"
+                          aria-pressed={fd.id === selectedFieldId}
+                          onClick={() => {
+                            setCurrentPageIdx(fd.pageIdx);
+                            setSelectedFieldId(fd.id);
+                            setActiveTool(null);
+                          }}
+                        >
+                          {fd.name || 'Unnamed field'}
+                          <span className="ff-field-list-meta">
+                            {FIELD_TYPES.find(t => t.id === fd.type).label}, page {fd.pageIdx + 1}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -794,7 +879,7 @@ export default function FillablePDFForm({ tool, navigateTo }) {
                 </div>
               )}
             </div>
-          </aside>
+          </div>
         </div>
       )}
     </div>

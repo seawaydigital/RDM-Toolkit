@@ -9,27 +9,47 @@ const BROWSE_MODES = [
   { id: 'task', label: 'By task' },
 ];
 
+const RESOURCE_PAGES = [
+  { hash: 'tasks', label: 'Common Tasks', icon: ListChecks },
+  { hash: 'how-this-works', label: 'How This Works', icon: HelpCircle },
+  { hash: 'tri-agency-policy', label: 'Tri-Agency RDM Policy', icon: BookOpen },
+  { hash: 'grants-identifiers', label: 'Grants & Identifiers', icon: BadgeCheck },
+  { hash: 'thesis', label: 'Thesis & Dissertation', icon: GraduationCap },
+  { hash: 'data-classification', label: 'Classify Your Data', icon: ShieldCheck },
+  { hash: 'storage-calculator', label: 'Research Storage Calculator', icon: HardDrive },
+  { hash: 'lakehead-dataverse', label: 'Lakehead Dataverse', icon: Database },
+  { hash: 'drac-services', label: 'DRAC Services', icon: Globe },
+  { hash: 'acrobat-alternative', label: 'Adobe Acrobat Alternative', icon: CircleDollarSign },
+  { hash: 'glossary', label: 'Glossary', icon: BookA },
+  { hash: 'accessibility', label: 'Accessibility', icon: Accessibility },
+];
+
 const TASK_STAGES = STAGES
   .map(stage => ({ ...stage, workflows: WORKFLOWS.filter(w => w.stage === stage.id) }))
   .filter(stage => stage.workflows.length > 0);
 
 export default function Sidebar({
   currentToolId, currentPage, activeTask, browseMode = 'type', onBrowseModeChange,
-  onNavigate, isOpen, onClose,
+  onNavigate, isOpen, isDrawer = false, onClose,
 }) {
   const [expanded, setExpanded] = useState(new Set());
   const [showMore, setShowMore] = useState(false);
   const navRef = useRef(null);
 
-  // Close sidebar on Escape key when open (mobile)
+  // On small screens the sidebar is a drawer: focus moves into it when it
+  // opens, and Escape closes it and returns focus to the menu button.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isDrawer || !isOpen) return undefined;
+    const opener = document.activeElement;
+    navRef.current?.focus({ preventScroll: true });
     function onKeyDown(e) {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key !== 'Escape') return;
+      onClose?.();
+      if (opener?.isConnected) opener.focus();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isDrawer, isOpen, onClose]);
 
   // Auto-expand the category containing the current tool
   useEffect(() => {
@@ -116,9 +136,11 @@ export default function Sidebar({
           onClick={() => toggleCategory(cat.id)}
           aria-expanded={isExpanded}
         >
-          <span className="sidebar-category-icon">{cat.emoji}</span>
+          <span className="sidebar-category-icon" aria-hidden="true">{cat.emoji}</span>
           <span className="sidebar-category-label">{cat.label}</span>
-          <span className="sidebar-category-count">{cat.tools.length}</span>
+          <span className="sidebar-category-count">
+            {cat.tools.length}<span className="visually-hidden"> tools</span>
+          </span>
           {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </button>
         {isExpanded && (
@@ -126,7 +148,9 @@ export default function Sidebar({
             {cat.tools.map(tool => (
               <li key={tool.id}>
                 <button
+                  type="button"
                   className={`sidebar-tool-item ${currentToolId === tool.id ? 'sidebar-tool-item--active' : ''}`}
+                  aria-current={currentToolId === tool.id ? 'page' : undefined}
                   onClick={() => handleToolClick(tool.id)}
                 >
                   {tool.name}
@@ -142,7 +166,13 @@ export default function Sidebar({
   return (
     <>
       {isOpen && <div className="sidebar-backdrop" onClick={onClose} />}
-      <nav className={`sidebar ${isOpen ? 'sidebar--open' : ''}`} aria-label="Tool navigation" ref={navRef}>
+      <nav
+        id="site-navigation"
+        className={`sidebar ${isOpen ? 'sidebar--open' : ''}`}
+        aria-label="Tools and guides"
+        tabIndex={-1}
+        ref={navRef}
+      >
         <div className="sidebar-scroll">
           {/* Browse mode — tools grouped by file type, or common tasks */}
           <div className="sidebar-mode" role="radiogroup" aria-label="Browse tools">
@@ -173,13 +203,16 @@ export default function Sidebar({
 
               {/* More Tools divider */}
               <button
+                type="button"
                 className="sidebar-more-toggle"
                 onClick={() => setShowMore(!showMore)}
+                aria-expanded={showMore}
               >
-                <MoreHorizontal size={16} />
-                <span>{showMore ? 'Less Tools' : 'More Tools'}</span>
+                <MoreHorizontal size={16} aria-hidden="true" />
+                <span>More Tools</span>
                 <span className="sidebar-category-count">
                   {MORE_CATEGORIES.reduce((sum, c) => sum + c.tools.length, 0)}
+                  <span className="visually-hidden"> tools</span>
                 </span>
                 {showMore ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </button>
@@ -191,102 +224,21 @@ export default function Sidebar({
           {/* Special pages */}
           <div className="sidebar-divider" />
           <div className="sidebar-section-label">Research Resources</div>
-          <a
-            href="#tasks"
-            className={`sidebar-htw-link ${currentPage === 'tasks' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <ListChecks size={16} />
-            Common Tasks
-          </a>
-          <a
-            href="#how-this-works"
-            className={`sidebar-htw-link ${currentPage === 'how-this-works' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <HelpCircle size={16} />
-            How This Works
-          </a>
-          <a
-            href="#tri-agency-policy"
-            className={`sidebar-htw-link ${currentPage === 'tri-agency-policy' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <BookOpen size={16} />
-            Tri-Agency RDM Policy
-          </a>
-          <a
-            href="#grants-identifiers"
-            className={`sidebar-htw-link ${currentPage === 'grants-identifiers' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <BadgeCheck size={16} />
-            Grants &amp; Identifiers
-          </a>
-          <a
-            href="#thesis"
-            className={`sidebar-htw-link ${currentPage === 'thesis' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <GraduationCap size={16} />
-            Thesis &amp; Dissertation
-          </a>
-          <a
-            href="#data-classification"
-            className={`sidebar-htw-link ${currentPage === 'data-classification' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <ShieldCheck size={16} />
-            Classify Your Data
-          </a>
-          <a
-            href="#storage-calculator"
-            className={`sidebar-htw-link ${currentPage === 'storage-calculator' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <HardDrive size={16} />
-            Research Storage Calculator
-          </a>
-          <a
-            href="#lakehead-dataverse"
-            className={`sidebar-htw-link ${currentPage === 'lakehead-dataverse' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <Database size={16} />
-            Lakehead Dataverse
-          </a>
-          <a
-            href="#drac-services"
-            className={`sidebar-htw-link ${currentPage === 'drac-services' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <Globe size={16} />
-            DRAC Services
-          </a>
-          <a
-            href="#acrobat-alternative"
-            className={`sidebar-htw-link ${currentPage === 'acrobat-alternative' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <CircleDollarSign size={16} />
-            Adobe Acrobat Alternative
-          </a>
-          <a
-            href="#glossary"
-            className={`sidebar-htw-link ${currentPage === 'glossary' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <BookA size={16} />
-            Glossary
-          </a>
-          <a
-            href="#accessibility"
-            className={`sidebar-htw-link ${currentPage === 'accessibility' ? 'sidebar-htw-link--active' : ''}`}
-            onClick={onClose}
-          >
-            <Accessibility size={16} />
-            Accessibility
-          </a>
+          <ul className="sidebar-page-list">
+            {RESOURCE_PAGES.map(({ hash, label, icon: Icon }) => (
+              <li key={hash}>
+                <a
+                  href={`#${hash}`}
+                  className={`sidebar-htw-link ${currentPage === hash ? 'sidebar-htw-link--active' : ''}`}
+                  aria-current={currentPage === hash ? 'page' : undefined}
+                  onClick={onClose}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
 
         {/* Sister-site link — RS Toolkit (Research Security) */}
@@ -311,6 +263,7 @@ export default function Sidebar({
           <a
             href="#request-a-tool"
             className="sidebar-cta-card"
+            aria-current={currentPage === 'request-a-tool' ? 'page' : undefined}
             onClick={onClose}
           >
             <span className="sidebar-cta-kicker">Missing something?</span>

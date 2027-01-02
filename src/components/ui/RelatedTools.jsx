@@ -16,7 +16,7 @@ export default function RelatedTools({ toolId, onNavigate }) {
     <div className="related-tools">
       <h2 className="related-tools-title">
         You might also need
-        <span className="related-tools-count">{relatedTools.length} · suggested</span>
+        <span className="related-tools-count" aria-hidden="true">{relatedTools.length} · suggested</span>
       </h2>
       <div className="related-tools-row">
         {relatedTools.map(tool => {
@@ -30,7 +30,7 @@ export default function RelatedTools({ toolId, onNavigate }) {
               onClick={() => onNavigate(tool.id)}
               type="button"
             >
-              <span className="related-tools-emoji">{tool.categoryEmoji}</span>
+              <span className="related-tools-emoji" aria-hidden="true">{tool.categoryEmoji}</span>
               <span className="related-tools-name">{tool.name}</span>
               <span className="related-tools-desc">{desc}</span>
             </button>

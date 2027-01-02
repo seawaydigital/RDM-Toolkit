@@ -4,11 +4,15 @@ import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
 import ErrorCard from '../../components/ui/ErrorCard';
-import { X, Download, Copy, Check, KeyRound, AlertTriangle } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
+import { X, Download, KeyRound, AlertTriangle } from 'lucide-react';
 import { formatFileSize } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
 import { createSampleCsvFile } from '../../utils/sampleFiles';
 import { parseCSV, rowToCSV } from '../../utils/deidentifyCsv';
+import { detectIdentifiers, replaceIdentifiers } from '../../utils/deidentifyText';
+import { readTextFile } from '../../utils/csvEncoding';
+import { announce } from '../../utils/announce';
 
 const CSV_VALIDATION = {
   allowedMimes: ['text/csv', 'application/vnd.ms-excel', 'text/plain'],
@@ -26,68 +30,30 @@ const STRATEGIES = [
     filenameSlug: 'coded',
   },
   {
-    value: 'anonymized',
-    label: 'Anonymized \u2014 irreversible redaction',
-    blurb: 'Every selected value is replaced with [REDACTED]. Destructive and not reversible.',
-    filenameSlug: 'anonymized',
+    value: 'redacted',
+    label: 'Redacted \u2014 no key, not reversible',
+    blurb: 'Every selected value is replaced with [REDACTED] and no key is kept. TCPS 2 calls data "anonymized" only if the risk of identifying someone from what is left (a birth date, a postal code, a job title) is also low, so check the remaining columns too.',
+    filenameSlug: 'redacted',
   },
 ];
-
-const DETECTION_PATTERNS = [
-  { type: 'email', label: 'Email Address',
-    regex: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g },
-  { type: 'phone', label: 'Phone Number',
-    // North American + international formats
-    regex: /(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{4}(?!\d)/g },
-  { type: 'name', label: 'Person Name (capitalized)',
-    // Handles: "John Smith", "Mary-Jane Watson", "O'Connor", "Dr. Smith", "van der Berg"
-    regex: /\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-zA-Z'\-]+(?:\s+(?:van|de|der|den|le|la|les|el|al|von|zu|da|dos|das|di|du))?(?:\s+[A-Z][a-zA-Z'\-]+)+\b|\b[A-Z][a-zA-Z'\-]+(?:\s+[A-Z][a-zA-Z'\-]+)+\b/g },
-  { type: 'sin', label: 'Canadian SIN',
-    regex: /\b\d{3}[-\s]?\d{3}[-\s]?\d{3}\b/g },
-  { type: 'postalcode', label: 'Canadian Postal Code',
-    regex: /\b[A-CEGHJ-NPR-TV-Z]\d[A-CEGHJ-NPR-TV-Z][\s\-]?\d[A-CEGHJ-NPR-TV-Z]\d\b/gi },
-  { type: 'ip', label: 'IP Address',
-    regex: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g },
-  { type: 'url', label: 'URL / Website',
-    regex: /https?:\/\/[^\s,;"'<>]+/gi },
-  { type: 'date', label: 'Date (YYYY-MM-DD or similar)',
-    regex: /\b\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\b|\b\d{1,2}[-\/]\d{1,2}[-\/]\d{4}\b/g },
-];
-
 
 export default function DataAnonymizer({ tool }) {
   const [mode, setMode] = useState('csv'); // 'csv' | 'text'
 
   return (
     <div>
-      <InfoCard description="De-identify sensitive data in CSV files or free text for REB / Tri-Agency / PHIPA workflows. Choose coded (consistent pseudonyms plus a separately stored key file \u2014 TCPS 2 \u201ccoded information\u201d) or anonymized (irreversible redaction). All processing runs in your browser \u2014 your data never leaves your machine." />
+      <InfoCard description="De-identify sensitive data in CSV files or free text for REB / Tri-Agency / PHIPA workflows. Choose coded (consistent pseudonyms plus a separately stored key file \u2014 TCPS 2 \u201ccoded information\u201d) or redacted (not reversible, no key). All processing runs in your browser \u2014 your data never leaves your machine." />
 
-      {/* Tab bar */}
-      <div style={{
-        display: 'flex',
-        gap: 0,
-        marginBottom: 'var(--space-lg)',
-        borderBottom: '2px solid var(--border)',
-      }}>
+      <div className="split-tabs" role="group" aria-label="What to de-identify">
         {[
-          { key: 'csv', label: 'CSV Mode' },
-          { key: 'text', label: 'Text Mode' },
+          { key: 'csv', label: 'A CSV file' },
+          { key: 'text', label: 'Pasted text' },
         ].map(tab => (
           <button
             key={tab.key}
+            className={`split-tab ${mode === tab.key ? 'split-tab--active' : ''}`}
+            aria-pressed={mode === tab.key}
             onClick={() => setMode(tab.key)}
-            style={{
-              padding: 'var(--space-sm) var(--space-lg)',
-              background: 'none',
-              border: 'none',
-              borderBottom: mode === tab.key ? '2px solid var(--accent-blue)' : '2px solid transparent',
-              color: mode === tab.key ? 'var(--text-primary)' : 'var(--text-muted)',
-              fontWeight: mode === tab.key ? 600 : 400,
-              fontSize: 14,
-              cursor: 'pointer',
-              marginBottom: -2,
-              transition: 'color 0.15s, border-color 0.15s',
-            }}
           >
             {tab.label}
           </button>
@@ -100,6 +66,10 @@ export default function DataAnonymizer({ tool }) {
 }
 
 /* ========== CSV MODE ========== */
+
+// Joins the values of one person's columns into a lookup key. A control
+// character, so that no real cell can contain it.
+const SEPARATOR = '\u001f';
 
 const DEFAULT_GROUP_PREFIXES = ['Person', 'Org', 'Site', 'Entity'];
 
@@ -140,26 +110,22 @@ function CSVMode() {
     setGroupPrefixes(['Person']);
     setCollapseColumns(false);
 
-    const reader = new FileReader();
-    reader.onload = () => {
+    readTextFile(selectedFile).then(text => {
       try {
-        const parsed = parseCSV(reader.result);
+        const parsed = parseCSV(text);
         if (parsed.length < 2) {
-          setError('CSV file must have at least a header row and one data row.');
+          setError('The CSV file needs a header row and at least one data row.');
           return;
         }
-        setHeaders(parsed[0]);
+        setHeaders(parsed[0].map((h, i) => h.trim() || `Column ${i + 1}`));
         setCsvData(parsed);
         setFile(selectedFile);
+        announce(`${selectedFile.name} loaded: ${parsed.length - 1} rows, ${parsed[0].length} columns. Choose the columns to de-identify.`);
       } catch (err) {
         // parseCSV refuses ambiguous input with a message that says what to fix.
         setError(`Could not read this CSV safely, so nothing was de-identified. ${err?.message || 'Please check the format.'}`);
       }
-    };
-    reader.onerror = () => {
-      setError('Failed to read the file. Please try again.');
-    };
-    reader.readAsText(selectedFile);
+    }).catch(() => setError('Failed to read the file. Please try again.'));
   }, []);
 
   const toggleColumn = useCallback((index) => {
@@ -173,17 +139,17 @@ function CSVMode() {
     });
   }, []);
 
+  // Next group round, back to the first after the last. With only one group so
+  // far, moving a column out of it starts the second.
   const cycleGroup = useCallback((colIdx) => {
-    const current = colGroup[colIdx] ?? 0;
-    const next = current + 1;
-    if (next >= groupPrefixes.length) {
-      setGroupPrefixes(prev => [
-        ...prev,
-        DEFAULT_GROUP_PREFIXES[prev.length] || `Group${prev.length + 1}`,
-      ]);
-    }
+    const total = Math.max(groupPrefixes.length, 2);
+    const next = ((colGroup[colIdx] ?? 0) + 1) % total;
+    if (groupPrefixes.length < 2) setGroupPrefixes(prev => [...prev, DEFAULT_GROUP_PREFIXES[1]]);
     setColGroup(prev => ({ ...prev, [colIdx]: next }));
-  }, [colGroup, groupPrefixes.length]);
+    announce(`${headers[colIdx]} moved to group ${next + 1}.`);
+    // The button is drawn again inside the other group, so focus has to follow it.
+    requestAnimationFrame(() => document.getElementById(`danon-move-${colIdx}`)?.focus());
+  }, [colGroup, groupPrefixes.length, headers]);
 
   const addGroup = useCallback(() => {
     setGroupPrefixes(prev => [
@@ -235,7 +201,7 @@ function CSVMode() {
           const values = gs.colIdxs.map(ci => (row[ci] ?? '').trim());
           if (!values.some(v => v)) continue; // entire group blank in this row
 
-          const composite = values.join('|');
+          const composite = values.join(SEPARATOR);
 
           if (!gs.map.has(composite)) {
             if (strategy === 'coded') {
@@ -282,7 +248,7 @@ function CSVMode() {
         for (const gs of sortedGroups) {
           const colNames = gs.colIdxs.map(ci => headers[ci] ?? `col_${ci}`).join(' | ');
           for (const [composite, pseudonym] of gs.map.entries()) {
-            const originalValues = composite.split('|').join(' | ');
+            const originalValues = composite.split(SEPARATOR).join(' | ');
             keyRows.push([gs.prefix, colNames, originalValues, pseudonym]);
           }
           groupSummary.push({ prefix: gs.prefix, count: gs.map.size });
@@ -394,9 +360,7 @@ function CSVMode() {
             padding: 'var(--space-lg)',
             marginBottom: 'var(--space-lg)',
           }}>
-            <label id="danon-cols-group-label" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', fontWeight: 600 }}>
-              Select columns to de-identify:
-            </label>
+            <h2 id="danon-cols-group-label" className="danon-section-title">Columns to de-identify</h2>
             <div role="group" aria-labelledby="danon-cols-group-label" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-sm)' }}>
               {headers.map((header, idx) => (
                 <label
@@ -407,8 +371,8 @@ function CSVMode() {
                     alignItems: 'center',
                     gap: 'var(--space-xs)',
                     padding: 'var(--space-xs) var(--space-sm)',
-                    background: selectedCols.has(idx) ? 'var(--accent-blue)' : 'var(--bg-tertiary)',
-                    color: selectedCols.has(idx) ? '#fff' : 'var(--text-primary)',
+                    background: selectedCols.has(idx) ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
+                    color: selectedCols.has(idx) ? '#0F172A' : 'var(--text-primary)',
                     border: '1px solid var(--border)',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
@@ -421,7 +385,6 @@ function CSVMode() {
                     type="checkbox"
                     checked={selectedCols.has(idx)}
                     onChange={() => toggleColumn(idx)}
-                    className="visually-hidden"
                   />
                   {header}
                 </label>
@@ -438,16 +401,13 @@ function CSVMode() {
               padding: 'var(--space-lg)',
               marginBottom: 'var(--space-lg)',
             }}>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)', fontWeight: 600 }}>
-                Column groups:
-              </label>
+              <h2 className="danon-section-title">Column groups</h2>
               <p style={{ margin: '0 0 var(--space-md) 0', fontSize: 12, lineHeight: 1.5, color: 'var(--text-muted)' }}>
-                {'Columns in the same group are coded together as one entity per row \u2014 useful when e.g. First Name + Last Name identify the same person. Each group gets its own prefix. Click a column chip to move it to the next group.'}
+                {'Columns in the same group are coded together as one entity per row \u2014 useful when e.g. First Name + Last Name identify the same person. Each group gets its own prefix. Select a column name below to move it to the next group.'}
               </p>
 
               {groupPrefixes.map((prefix, gIdx) => {
                 const cols = groupColumns[gIdx] || [];
-                if (cols.length === 0 && gIdx > 0) return null;
                 return (
                   <div key={gIdx} style={{
                     display: 'flex',
@@ -467,7 +427,7 @@ function CSVMode() {
                       type="text"
                       value={prefix}
                       onChange={e => updateGroupPrefix(gIdx, e.target.value)}
-                      placeholder="Prefix"
+                      aria-label={`Code prefix for group ${gIdx + 1}`}
                       style={{
                         width: 120,
                         padding: '4px 8px',
@@ -481,14 +441,15 @@ function CSVMode() {
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: 1 }}>
                       {cols.length === 0 && (
                         <span style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                          {'(no columns \u2014 click a chip in another group to move it here)'}
+                          {'(no columns \u2014 select a column in another group to move it here)'}
                         </span>
                       )}
                       {cols.map(ci => (
                         <button
                           key={ci}
                           onClick={() => cycleGroup(ci)}
-                          title={`Move "${headers[ci]}" to next group`}
+                          id={`danon-move-${ci}`}
+                          aria-label={`${headers[ci]}: move to the next group`}
                           style={{
                             padding: '2px 8px',
                             background: 'var(--bg-secondary)',
@@ -506,7 +467,8 @@ function CSVMode() {
                     {gIdx > 0 && (
                       <button
                         onClick={() => removeGroup(gIdx)}
-                        title="Remove this group (columns move back to Group 1)"
+                        aria-label={`Remove group ${gIdx + 1}. Its columns move back to group 1.`}
+                        title="Remove this group"
                         style={{
                           padding: '4px 8px',
                           background: 'transparent',
@@ -600,11 +562,11 @@ function CSVMode() {
             padding: 'var(--space-lg)',
             marginBottom: 'var(--space-lg)',
             overflowX: 'auto',
-          }}>
-            <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', fontWeight: 600 }}>
-              Preview (first {Math.min(previewRows.length, 10)} rows):
-            </label>
-            <table style={{
+          }} tabIndex={0} role="region" aria-labelledby="danon-preview-title">
+            <h2 id="danon-preview-title" className="danon-section-title">
+              Preview (first {Math.min(previewRows.length, 10)} rows)
+            </h2>
+            <table aria-labelledby="danon-preview-title" style={{
               width: '100%',
               borderCollapse: 'collapse',
               fontSize: 13,
@@ -612,18 +574,18 @@ function CSVMode() {
               <thead>
                 <tr>
                   {headers.map((h, i) => (
-                    <th key={i} style={{
+                    <th scope="col" key={i} style={{
                       textAlign: 'left',
                       padding: 'var(--space-xs) var(--space-sm)',
                       borderBottom: '2px solid var(--border)',
-                      color: selectedCols.has(i) ? 'var(--accent-blue)' : 'var(--text-primary)',
+                      color: selectedCols.has(i) ? 'var(--accent-primary)' : 'var(--text-primary)',
                       fontWeight: 600,
                       whiteSpace: 'nowrap',
                     }}>
                       {h}
                       {selectedCols.has(i) && (
-                        <span style={{ marginLeft: 4, fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>
-                          G{(colGroup[i] ?? 0) + 1}
+                        <span style={{ marginLeft: 4, fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                          Group {(colGroup[i] ?? 0) + 1}
                         </span>
                       )}
                     </th>
@@ -673,7 +635,7 @@ function TextMode() {
   const [resultText, setResultText] = useState(null);
   const [resultKeyFile, setResultKeyFile] = useState(null);
   const [strategy, setStrategy] = useState('coded');
-  const [copied, setCopied] = useState(false);
+  const [searched, setSearched] = useState(false);
   const [error, setError] = useState(null);
 
   const handleDetect = useCallback(() => {
@@ -681,28 +643,11 @@ function TextMode() {
     setError(null);
     setResultText(null);
 
-    const found = [];
-    const seen = new Set();
-
-    for (const pattern of DETECTION_PATTERNS) {
-      const regex = new RegExp(pattern.regex.source, pattern.regex.flags);
-      let match;
-      while ((match = regex.exec(inputText)) !== null) {
-        const key = `${match[0]}@${match.index}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          found.push({
-            id: key,
-            text: match[0],
-            type: pattern.type,
-            label: pattern.label,
-            index: match.index,
-          });
-        }
-      }
-    }
-
-    found.sort((a, b) => a.index - b.index);
+    const found = detectIdentifiers(inputText);
+    setSearched(true);
+    announce(found.length === 0
+      ? 'No names, contact details or dates found.'
+      : `Found ${found.length} possible identifier${found.length !== 1 ? 's' : ''}. Review the list below.`);
     setDetectedItems(found);
     setSelectedItems(new Set(found.map(f => f.id)));
   }, [inputText]);
@@ -720,63 +665,35 @@ function TextMode() {
     if (detectedItems.length === 0) return;
     setError(null);
 
-    const mapping = new Map();
-    let counter = 0;
-
-    // Sort selected items by index descending so replacements don't shift positions
-    const itemsToReplace = detectedItems
-      .filter(item => selectedItems.has(item.id))
-      .sort((a, b) => b.index - a.index);
-
-    let result = inputText;
-    for (const item of itemsToReplace) {
-      if (!mapping.has(item.text)) {
-        if (strategy === 'coded') {
-          counter++;
-          mapping.set(item.text, `Person-${counter}`);
-        } else {
-          mapping.set(item.text, '[REDACTED]');
-        }
-      }
-      const replacement = mapping.get(item.text);
-      result = result.slice(0, item.index) + replacement + result.slice(item.index + item.text.length);
-    }
+    const { text: result, pairs } = replaceIdentifiers(
+      inputText,
+      detectedItems.filter(item => selectedItems.has(item.id)),
+      { coded: strategy === 'coded' },
+    );
 
     setResultText(result);
+    announce('De-identified. Read the result below before you share it.');
 
     if (resultKeyFile?.downloadUrl) URL.revokeObjectURL(resultKeyFile.downloadUrl);
 
-    if (strategy === 'coded' && mapping.size > 0) {
+    if (pairs.length > 0) {
       const keyRows = [['original', 'pseudonym']];
-      for (const [original, pseudonym] of mapping.entries()) {
-        keyRows.push([original, pseudonym]);
-      }
+      keyRows.push(...pairs);
       const keyCsv = keyRows.map(rowToCSV).join('\n');
       const keyBlob = new Blob([keyCsv], { type: 'text/csv' });
       setResultKeyFile({
         filename: buildOutputFilename('text-input.txt', 'keyfile', 'csv'),
         size: keyBlob.size,
         downloadUrl: URL.createObjectURL(keyBlob),
-        entries: mapping.size,
+        entries: pairs.length,
       });
     } else {
       setResultKeyFile(null);
     }
   }, [inputText, detectedItems, selectedItems, strategy, resultKeyFile]);
 
-  const handleCopy = useCallback(async () => {
-    if (!resultText) return;
-    try {
-      await navigator.clipboard.writeText(resultText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError('Failed to copy to clipboard.');
-    }
-  }, [resultText]);
-
   const handleDownload = useCallback(() => {
-    if (!resultText) return;
+    if (resultText === null) return;
     const strategyConfig = STRATEGIES.find(s => s.value === strategy);
     const slug = strategyConfig?.filenameSlug || 'deidentified';
     const blob = new Blob([resultText], { type: 'text/plain' });
@@ -799,7 +716,7 @@ function TextMode() {
     setResultText(null);
     setResultKeyFile(null);
     setError(null);
-    setCopied(false);
+    setSearched(false);
   }, [resultKeyFile]);
 
   // Build highlighted preview
@@ -829,17 +746,11 @@ function TextMode() {
     return parts;
   }, [inputText, detectedItems, selectedItems]);
 
-  const typeColors = {
-    email: 'var(--accent-blue)',
-    phone: 'var(--accent-amber)',
-    name: '#a78bfa',
-  };
-
   return (
     <div>
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!resultText && (
+      {resultText === null && (
         <>
           {/* Text input */}
           <div style={{ marginBottom: 'var(--space-lg)' }}>
@@ -853,8 +764,9 @@ function TextMode() {
                 setInputText(e.target.value);
                 setDetectedItems([]);
                 setSelectedItems(new Set());
+                setSearched(false);
               }}
-              placeholder="Enter text containing names, emails, or phone numbers to anonymize..."
+              placeholder="Enter text containing names, emails, or phone numbers to de-identify..."
               style={{
                 width: '100%',
                 minHeight: 150,
@@ -880,6 +792,14 @@ function TextMode() {
             />
           )}
 
+          {searched && detectedItems.length === 0 && (
+            <p className="danon-note">
+              No names, contact details or dates found. That does not mean there are none: pattern
+              matching misses single names, misspellings and details that identify someone from
+              context. Read the text yourself before you share it.
+            </p>
+          )}
+
           {/* Highlighted preview */}
           {highlightedPreview && (
             <div style={{
@@ -889,9 +809,7 @@ function TextMode() {
               padding: 'var(--space-lg)',
               marginBottom: 'var(--space-lg)',
             }}>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', fontWeight: 600 }}>
-                Detected items ({detectedItems.length}):
-              </label>
+              <h2 className="danon-section-title">Your text, with {detectedItems.length} possible identifier{detectedItems.length !== 1 ? 's' : ''} marked</h2>
               <div style={{
                 fontSize: 14,
                 lineHeight: 1.7,
@@ -901,20 +819,9 @@ function TextMode() {
               }}>
                 {highlightedPreview.map((part, i) =>
                   part.highlight ? (
-                    <span
-                      key={i}
-                      style={{
-                        background: part.selected
-                          ? (typeColors[part.type] || 'var(--accent-blue)') + '33'
-                          : 'transparent',
-                        borderBottom: `2px solid ${part.selected ? (typeColors[part.type] || 'var(--accent-blue)') : 'var(--border)'}`,
-                        borderRadius: 2,
-                        padding: '0 2px',
-                        transition: 'background 0.15s',
-                      }}
-                    >
+                    <mark key={i} className={`danon-mark${part.selected ? '' : ' danon-mark--off'}`}>
                       {part.text}
-                    </span>
+                    </mark>
                   ) : (
                     <span key={i}>{part.text}</span>
                   )
@@ -935,10 +842,8 @@ function TextMode() {
                 maxHeight: 250,
                 overflowY: 'auto',
               }}>
-                <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', fontWeight: 600 }}>
-                  Confirm which items to de-identify:
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-xs)' }}>
+                <h2 id="danon-items-title" className="danon-section-title">Confirm which to replace</h2>
+                <div role="group" aria-labelledby="danon-items-title" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-xs)' }}>
                   {detectedItems.map(item => (
                     <label
                       key={item.id}
@@ -958,19 +863,8 @@ function TextMode() {
                         checked={selectedItems.has(item.id)}
                         onChange={() => toggleItem(item.id)}
                       />
-                      <span style={{
-                        display: 'inline-block',
-                        padding: '1px 6px',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        background: (typeColors[item.type] || 'var(--accent-blue)') + '22',
-                        color: typeColors[item.type] || 'var(--accent-blue)',
-                        textTransform: 'uppercase',
-                      }}>
-                        {item.type}
-                      </span>
-                      <span style={{ color: 'var(--text-primary)' }}>{item.text}</span>
+                      <span style={{ color: 'var(--text-primary)', wordBreak: 'break-word' }}>{item.text}</span>
+                      <span className="danon-type">{item.label}</span>
                     </label>
                   ))}
                 </div>
@@ -1022,8 +916,6 @@ function TextMode() {
               />
             </>
           )}
-
-          {detectedItems.length === 0 && inputText.trim() && highlightedPreview === null && null}
         </>
       )}
 
@@ -1037,9 +929,10 @@ function TextMode() {
             padding: 'var(--space-lg)',
             marginBottom: 'var(--space-lg)',
           }}>
-            <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', fontWeight: 600 }}>
-              De-identified result:
-            </label>
+            <h2 className="danon-section-title">De-identified text</h2>
+            <p className="danon-note">
+              Read it through before you share it. Detection is a first pass, not a guarantee.
+            </p>
             <div style={{
               fontSize: 14,
               lineHeight: 1.7,
@@ -1056,25 +949,7 @@ function TextMode() {
           </div>
 
           <div style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-            <button
-              onClick={handleCopy}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-xs)',
-                padding: 'var(--space-sm) var(--space-lg)',
-                background: 'var(--accent-blue)',
-                border: 'none',
-                borderRadius: 'var(--radius-sm)',
-                color: '#fff',
-                fontSize: 14,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {copied ? <Check size={16} /> : <Copy size={16} />}
-              {copied ? 'Copied!' : 'Copy to Clipboard'}
-            </button>
+            <CopyButton text={resultText} label="Copy to clipboard" className="danon-copy-btn" />
 
             <button
               onClick={handleDownload}
@@ -1150,7 +1025,7 @@ function KeyFileCard({ keyFile }) {
         <AlertTriangle size={18} color="var(--accent-amber)" style={{ flexShrink: 0, marginTop: 2 }} />
         <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--text-primary)' }}>
           <strong style={{ color: 'var(--accent-amber)' }}>Store the key file separately and encrypted.</strong>
-          {' '}Anyone with both the de-identified data and this key file can re-identify every record. TCPS 2 Article 5.5 requires that coded data and the re-identification key be held by different people or stored in separate, access-controlled locations.
+          {' '}Anyone with both the de-identified data and this key file can re-identify every record. Keep the key where people who use the data cannot reach it, and tell your REB how you protect it (TCPS 2, Article 5.3).
         </div>
       </div>
 

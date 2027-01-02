@@ -374,7 +374,7 @@ export default function DRACServices() {
               return (
                 <div key={tool.id} className={`drac-rdm-card${isOpen ? ' drac-rdm-card--open' : ''}`} style={{ '--tool-color': tool.color }}>
                   <button className="drac-rdm-card-header" onClick={() => setOpenRdmTool(isOpen ? null : tool.id)} aria-expanded={isOpen}>
-                    <div className="drac-rdm-icon">
+                    <div className="drac-rdm-icon" aria-hidden="true">
                       <Icon size={20} />
                     </div>
                     <div className="drac-rdm-header-text">
@@ -393,7 +393,7 @@ export default function DRACServices() {
                       </div>
                       <div className="drac-rdm-details">
                         <div>
-                          <h4>Use cases</h4>
+                          <h3>Use cases</h3>
                           <ul>
                             {tool.useCases.map((u, i) => (
                               <li key={i}><CheckCircle size={12} />{u}</li>
@@ -429,7 +429,7 @@ export default function DRACServices() {
 
           {/* Lifecycle diagram */}
           <div className="drac-lifecycle">
-            <h3>Which tool do I use when?</h3>
+            <h2>Which tool do I use when?</h2>
             <div className="drac-lifecycle-flow">
               {[
                 { stage: 'Plan', tool: 'DMP Assistant', color: '#FFC20E' },
@@ -489,7 +489,7 @@ export default function DRACServices() {
           </div>
 
           {/* Systems */}
-          <h3 className="drac-subsection-title">National Systems</h3>
+          <h2 className="drac-subsection-title">National Systems</h2>
           <div className="drac-systems-list">
             {ARC_SYSTEMS.map(sys => {
               const isOpen = openSystem === sys.name;
@@ -519,17 +519,17 @@ export default function DRACServices() {
           </div>
 
           {/* How clusters work */}
-          <h3 className="drac-subsection-title">How clusters work</h3>
+          <h2 className="drac-subsection-title">How clusters work</h2>
           <div className="drac-concepts-grid">
             <div className="drac-concept-card">
               <div className="drac-concept-icon"><Terminal size={18} /></div>
-              <h4>SSH Access</h4>
+              <h3>SSH Access</h3>
               <p>Log in from any terminal using SSH. Your CCDB password works across all national clusters. A <code>/home</code> directory is created automatically on first login.</p>
               <code className="drac-concept-code">ssh username@narval.alliancecan.ca</code>
             </div>
             <div className="drac-concept-card">
               <div className="drac-concept-icon"><FolderOpen size={18} /></div>
-              <h4>Storage: Home / Scratch / Project</h4>
+              <h3>Storage: Home / Scratch / Project</h3>
               <p>Each cluster has three spaces accessible from all nodes:</p>
               <ul className="drac-concept-list">
                 <li><strong>/home</strong> — small quota, daily backup. For dotfiles and small scripts.</li>
@@ -539,20 +539,20 @@ export default function DRACServices() {
             </div>
             <div className="drac-concept-card">
               <div className="drac-concept-icon"><Layers size={18} /></div>
-              <h4>SLURM Job Scheduler</h4>
+              <h3>SLURM Job Scheduler</h3>
               <p>All compute work runs through SLURM — you submit a job script and the scheduler allocates resources. You cannot run jobs directly on the login node.</p>
               <code className="drac-concept-code">sbatch my_job.sh &nbsp;# submit a job<br/>squeue -u $USER &nbsp;# check your jobs</code>
               <p style={{marginTop:'8px', fontSize:'12px', color:'var(--text-muted)'}}>Always set <code>#SBATCH --time=HH:MM:SS</code> — the scheduler uses it to place your job</p>
             </div>
             <div className="drac-concept-card">
               <div className="drac-concept-icon"><Layers size={18} /></div>
-              <h4>Environment Modules (Lmod)</h4>
+              <h3>Environment Modules (Lmod)</h3>
               <p>Software is managed via Lmod modules — nothing is loaded by default to prevent version conflicts. Use <code>module</code> commands to load what you need.</p>
               <code className="drac-concept-code">module avail python &nbsp;# search<br/>module load python/3.11 &nbsp;# load</code>
             </div>
             <div className="drac-concept-card">
               <div className="drac-concept-icon"><LayoutDashboard size={18} /></div>
-              <h4>Open OnDemand (No command line needed)</h4>
+              <h3>Open OnDemand (No command line needed)</h3>
               <p>A browser-based portal that lets you launch <strong>Jupyter Notebooks</strong>, <strong>RStudio</strong>, and <strong>VS Code</strong> directly on cluster compute nodes — no SSH required.</p>
               <a href="https://docs.alliancecan.ca/wiki/Open_OnDemand" target="_blank" rel="noopener noreferrer" className="drac-concept-link">Open OnDemand guide <ExternalLink size={11} /></a>
             </div>
@@ -578,7 +578,7 @@ export default function DRACServices() {
               return (
                 <div key={i} className={`drac-software-card${area.highlight ? ' drac-software-card--highlight' : ''}`}>
                   <div className="drac-software-icon"><Icon size={20} /></div>
-                  <h3>{area.title}</h3>
+                  <h2>{area.title}</h2>
                   <p>{area.desc}</p>
                   <a href={area.link} target="_blank" rel="noopener noreferrer" className="drac-software-link">
                     {area.linkText} <ExternalLink size={12} />
@@ -589,7 +589,7 @@ export default function DRACServices() {
           </div>
 
           <div className="drac-software-strategy">
-            <h3>National Research Software Strategy 2025–2030</h3>
+            <h2>National Research Software Strategy 2025–2030</h2>
             <div className="drac-strategy-pillars">
               {[
                 { label: 'Capability', desc: 'Advancing the technical quality and sustainability of research software across Canada.' },
@@ -633,7 +633,7 @@ export default function DRACServices() {
 
           {/* Eligibility callout */}
           <div className="drac-eligibility">
-            <h3>Who is eligible?</h3>
+            <h2>Who is eligible?</h2>
             <div className="drac-eligibility-grid">
               <div className="drac-elig-card drac-elig-card--yes">
                 <CheckCircle size={18} />

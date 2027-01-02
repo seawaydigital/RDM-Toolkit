@@ -216,27 +216,27 @@ export default function MagicByteChecker({ tool, navigateTo }) {
 
           {/* Details table */}
           <div className="magic-byte-details">
-            <table className="metadata-table">
+            <table className="metadata-table" aria-label="File details">
               <tbody>
                 <tr>
-                  <td className="metadata-table-key">File name</td>
+                  <th scope="row" className="metadata-table-key">File name</th>
                   <td className="metadata-table-value">{file.name}</td>
                 </tr>
                 <tr>
-                  <td className="metadata-table-key">File size</td>
+                  <th scope="row" className="metadata-table-key">File size</th>
                   <td className="metadata-table-value">{formatFileSize(file.size)}</td>
                 </tr>
                 <tr>
-                  <td className="metadata-table-key">Declared extension</td>
+                  <th scope="row" className="metadata-table-key">Declared extension</th>
                   <td className="metadata-table-value">.{analysis.declaredExtension || '(none)'}</td>
                 </tr>
                 <tr>
-                  <td className="metadata-table-key">Detected type</td>
+                  <th scope="row" className="metadata-table-key">Detected type</th>
                   <td className="metadata-table-value">{analysis.detectedType}</td>
                 </tr>
                 {analysis.isTextBased && analysis.textValidation && (
                   <tr>
-                    <td className="metadata-table-key">Validation</td>
+                    <th scope="row" className="metadata-table-key">Validation</th>
                     <td className="metadata-table-value">{analysis.textValidation}</td>
                   </tr>
                 )}
@@ -252,8 +252,8 @@ export default function MagicByteChecker({ tool, navigateTo }) {
 
           {/* Hex dump */}
           <div className="magic-byte-hex-section">
-            <h4 className="magic-byte-hex-title">First 32 bytes (hex dump)</h4>
-            <pre className="magic-byte-hex-dump" tabIndex={0} aria-label="Hex dump of the first bytes">{analysis.hexDump}</pre>
+            <h2 className="magic-byte-hex-title">First 32 bytes (hex dump)</h2>
+            <pre className="magic-byte-hex-dump" tabIndex={0} role="region" aria-label="Hex dump of the first bytes">{analysis.hexDump}</pre>
           </div>
 
           <button className="result-panel-startover" onClick={handleStartOver} style={{ marginTop: 'var(--space-lg)' }}>

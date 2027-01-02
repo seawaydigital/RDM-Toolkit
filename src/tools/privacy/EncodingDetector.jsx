@@ -3,6 +3,7 @@ import { FileText, RotateCcw, RefreshCw } from 'lucide-react';
 import InfoCard from '../../components/ui/InfoCard';
 import DropZone from '../../components/ui/DropZone';
 import ErrorCard from '../../components/ui/ErrorCard';
+import { announce } from '../../utils/announce';
 
 const styles = {
   section: {
@@ -25,7 +26,7 @@ const styles = {
     padding: 'var(--space-md)',
     background: 'var(--bg-secondary)',
     borderRadius: 'var(--radius-md)',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     marginBottom: 'var(--space-md)',
   },
   detectionRow: {
@@ -46,7 +47,7 @@ const styles = {
   },
   confidenceHigh: { color: 'var(--accent-green)' },
   confidenceMedium: { color: 'var(--accent-amber)' },
-  confidenceLow: { color: 'var(--accent-red)' },
+  confidenceLow: { color: 'var(--text-danger)' },
   hexDump: {
     fontFamily: 'var(--font-mono)',
     fontSize: '0.78rem',
@@ -65,7 +66,7 @@ const styles = {
     background: 'var(--bg-secondary)',
     padding: 'var(--space-sm)',
     borderRadius: 'var(--radius-md)',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-all',
     maxHeight: 200,
@@ -77,13 +78,13 @@ const styles = {
     padding: 'var(--space-md)',
     background: 'var(--bg-secondary)',
     borderRadius: 'var(--radius-md)',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     marginBottom: 'var(--space-md)',
   },
   select: {
     padding: 'var(--space-xs) var(--space-sm)',
     background: 'var(--bg-tertiary)',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-sm)',
     color: 'var(--text-primary)',
     fontSize: '0.85rem',
@@ -95,10 +96,10 @@ const styles = {
     alignItems: 'center',
     gap: 6,
     padding: 'var(--space-xs) var(--space-md)',
-    background: 'var(--accent-blue)',
+    background: 'var(--accent-primary)',
     border: 'none',
     borderRadius: 'var(--radius-md)',
-    color: '#fff',
+    color: '#0F172A',
     cursor: 'pointer',
     fontSize: '0.85rem',
     fontWeight: 500,
@@ -109,7 +110,7 @@ const styles = {
     gap: 6,
     padding: 'var(--space-xs) var(--space-md)',
     background: 'transparent',
-    border: '1px solid var(--border-primary)',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-md)',
     color: 'var(--text-secondary)',
     cursor: 'pointer',
@@ -291,6 +292,7 @@ export default function EncodingDetector({ tool, navigateTo }) {
         : detection.encoding.toLowerCase().includes('iso-8859-1') ? 'iso-8859-1'
         : 'utf-8';
       const preview = decodeAs(bytes.slice(0, 2048), decoderLabel);
+      announce(`Detected encoding: ${detection.encoding}, ${detection.confidence.toLowerCase()} confidence.`);
       setResult({ ...detection, preview, hexDump: formatHexDump(bytes, 32) });
     };
     reader.onerror = () => setError('Failed to read file.');
@@ -301,6 +303,7 @@ export default function EncodingDetector({ tool, navigateTo }) {
     if (!rawBytes) return;
     const text = decodeAs(rawBytes.slice(0, 2048), reinterpretEncoding);
     setReinterpretResult(text);
+    announce(`Decoded as ${reinterpretEncoding}.`);
   }, [rawBytes, reinterpretEncoding]);
 
   const handleReset = useCallback(() => {
@@ -338,12 +341,12 @@ export default function EncodingDetector({ tool, navigateTo }) {
           <div style={styles.fileInfo}>
             <FileText size={14} />
             <span>{fileName}</span>
-            <span style={{ marginLeft: 'auto', color: 'var(--text-tertiary)' }}>
+            <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
               {fileSize.toLocaleString()} bytes
             </span>
           </div>
 
-          <h3 style={styles.resultsTitle}>Detection Results</h3>
+          <h2 style={styles.resultsTitle}>Detection Results</h2>
 
           <div style={styles.detectionCard}>
             <div style={styles.detectionRow}>
@@ -361,19 +364,20 @@ export default function EncodingDetector({ tool, navigateTo }) {
           </div>
 
           <div style={styles.section}>
-            <label style={styles.label}>Byte Analysis (first 32 bytes)</label>
-            <div style={styles.hexDump}>{result.hexDump}</div>
+            <h3 style={styles.label}>Byte Analysis (first 32 bytes)</h3>
+            <div style={styles.hexDump} tabIndex={0} role="region" aria-label="Byte analysis">{result.hexDump}</div>
           </div>
 
           <div style={styles.section}>
-            <label style={styles.label}>Text Preview (detected encoding)</label>
-            <div style={styles.preview}>{result.preview}</div>
+            <h3 style={styles.label}>Text Preview (detected encoding)</h3>
+            <div style={styles.preview} tabIndex={0} role="region" aria-label="Text preview">{result.preview}</div>
           </div>
 
           <div style={styles.reinterpretSection}>
-            <label style={styles.label}>Re-interpret as different encoding</label>
+            <label style={styles.label} htmlFor="ed-reinterpret">Re-interpret as different encoding</label>
             <div style={{ display: 'flex', alignItems: 'center', marginTop: 'var(--space-xs)' }}>
               <select
+                id="ed-reinterpret"
                 style={styles.select}
                 value={reinterpretEncoding}
                 onChange={e => setReinterpretEncoding(e.target.value)}
@@ -387,7 +391,7 @@ export default function EncodingDetector({ tool, navigateTo }) {
               </button>
             </div>
             {reinterpretResult !== null && (
-              <div style={{ ...styles.preview, marginTop: 'var(--space-sm)' }}>
+              <div style={{ ...styles.preview, marginTop: 'var(--space-sm)' }} tabIndex={0} role="region" aria-label="Re-interpreted text">
                 {reinterpretResult}
               </div>
             )}

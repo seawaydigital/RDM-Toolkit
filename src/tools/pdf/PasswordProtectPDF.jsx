@@ -30,7 +30,7 @@ function getPasswordStrength(pw) {
   return { label: 'Very Strong', level: 4 };
 }
 
-const STRENGTH_COLOURS = ['var(--accent-red)', 'var(--accent-red)', 'var(--accent-amber)', 'var(--accent-green)', 'var(--accent-green)'];
+const STRENGTH_COLOURS = ['var(--text-danger)', 'var(--text-danger)', 'var(--accent-amber)', 'var(--accent-green)', 'var(--accent-green)'];
 
 export default function PasswordProtectPDF({ tool, navigateTo }) {
   const [file, setFile] = useState(null);
@@ -194,7 +194,7 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
       {encryptedError && <EncryptedPDFError onNavigate={navigateTo} />}
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}
@@ -232,9 +232,10 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
           <div className="tool-options">
             {/* User Password */}
             <div className="tool-option-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              <label className="tool-option-label">Password</label>
+              <label className="tool-option-label" htmlFor="ppp-password">Password</label>
               <div style={{ position: 'relative' }}>
                 <input
+                  id="ppp-password"
                   type={showPassword ? 'text' : 'password'}
                   value={userPassword}
                   onChange={e => setUserPassword(e.target.value)}
@@ -243,10 +244,12 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
                   autoComplete="new-password"
                 />
                 <button
+                  type="button"
+                  aria-label={showPassword ? 'Hide passwords' : 'Show passwords'}
                   onClick={() => setShowPassword(p => !p)}
                   style={{
                     position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)',
-                    fontSize: 12, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer'
+                    fontSize: 12, color: 'var(--text-secondary)', background: 'none', border: 'none', cursor: 'pointer', padding: '6px 8px'
                   }}
                 >
                   {showPassword ? 'Hide' : 'Show'}
@@ -265,15 +268,18 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
                     }} />
                   ))}
                 </div>
-                <span style={{ fontSize: 12, color: STRENGTH_COLOURS[strength.level] }}>{strength.label}</span>
+                <span role="status" style={{ fontSize: 12, color: 'var(--text-primary)' }}><span className="visually-hidden">Password strength: </span>{strength.label}</span>
               </div>
             )}
 
             {/* Confirm Password */}
             <div className="tool-option-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              <label className="tool-option-label">Confirm Password</label>
+              <label className="tool-option-label" htmlFor="ppp-confirm">Confirm password</label>
               <input
                 type={showPassword ? 'text' : 'password'}
+                id="ppp-confirm"
+                aria-invalid={confirmPassword.length > 0 && !passwordsMatch ? true : undefined}
+                aria-describedby={confirmPassword.length > 0 && !passwordsMatch ? 'ppp-mismatch' : undefined}
                 value={confirmPassword}
                 onChange={e => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter the password"
@@ -281,15 +287,18 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
                 autoComplete="new-password"
               />
               {confirmPassword.length > 0 && !passwordsMatch && (
-                <p style={{ fontSize: 12, color: 'var(--accent-red)', marginTop: 4 }}>Passwords do not match.</p>
+                <p id="ppp-mismatch" role="status" style={{ fontSize: 12, color: 'var(--text-danger)', marginTop: 4 }}>Passwords do not match.</p>
               )}
             </div>
 
             {/* Owner Password (optional) */}
             <div className="tool-option-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              <label className="tool-option-label">Owner Password <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 'normal' }}>(optional — leave blank and a random one is generated so the permission limits below are enforced)</span></label>
+              <label className="tool-option-label" htmlFor="ppp-owner">Owner password (optional)</label>
+              <p id="ppp-owner-help" className="tool-page-meta" style={{ margin: 0 }}>Leave this blank and the tool makes a random one, so that readers enforce the limits below.</p>
               <input
                 type={showPassword ? 'text' : 'password'}
+                id="ppp-owner"
+                aria-describedby="ppp-owner-help"
                 value={ownerPassword}
                 onChange={e => setOwnerPassword(e.target.value)}
                 placeholder="Separate owner password (optional)"
@@ -299,8 +308,8 @@ export default function PasswordProtectPDF({ tool, navigateTo }) {
             </div>
 
             {/* Permissions */}
-            <div className="tool-option-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--space-sm)' }}>
-              <label className="tool-option-label">Permissions</label>
+            <div role="group" aria-labelledby="ppp-permissions" className="tool-option-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--space-sm)' }}>
+              <span className="tool-option-label" id="ppp-permissions">Permissions</span>
               <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-xs)', fontSize: 14, cursor: 'pointer' }}>
                 <input
                   type="checkbox"

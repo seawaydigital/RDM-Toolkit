@@ -1,14 +1,13 @@
 /**
- * Encoding detection and decoding for CSV Encoding Fixer. Pure functions so
- * node can test them (tests/csvEncoding.test.mjs).
+ * Encoding detection and decoding, for CSV Encoding Fixer and every tool that
+ * reads a text file. Pure functions so node can test them
+ * (tests/csvEncoding.test.mjs).
  *
  * detectEncoding(bytes) → { encoding, decoder, hasBOM, bomLength, needsFix }
  *   encoding — label shown to the user
  *   decoder  — a TextDecoder label: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1252'
  *   needsFix — true when the file is not already UTF-8
  */
-
-const SAMPLE_BYTES = 4096;
 
 function hasBom(bytes, ...marker) {
   return bytes.length >= marker.length && marker.every((b, i) => bytes[i] === b);
@@ -30,8 +29,8 @@ function guessUtf16WithoutBom(bytes) {
   return null;
 }
 
-function isValidUtf8(bytes, length) {
-  for (let i = 0; i < length; i++) {
+function isValidUtf8(bytes) {
+  for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i];
     if (b < 0x80) continue;
     let continuation;
@@ -41,9 +40,7 @@ function isValidUtf8(bytes, length) {
     else return false;
     for (let j = 0; j < continuation; j++) {
       i++;
-      // A sequence cut off by the end of the sample is not evidence of bad UTF-8.
-      if (i >= length) return true;
-      if ((bytes[i] & 0xc0) !== 0x80) return false;
+      if (i >= bytes.length || (bytes[i] & 0xc0) !== 0x80) return false;
     }
   }
   return true;
@@ -68,10 +65,11 @@ export function detectEncoding(bytes) {
     };
   }
 
-  const length = Math.min(bytes.length, SAMPLE_BYTES);
+  // The whole file, not a sample: the first accented name in a long dataset can
+  // be thousands of rows down, and missing it means reading it as the wrong text.
   let highBytes = 0;
   let cp1252Only = 0; // 0x80–0x9F: printable in Windows-1252, control codes in Latin-1
-  for (let i = 0; i < length; i++) {
+  for (let i = 0; i < bytes.length; i++) {
     if (bytes[i] >= 0x80) highBytes++;
     if (bytes[i] >= 0x80 && bytes[i] <= 0x9f) cp1252Only++;
   }
@@ -79,7 +77,7 @@ export function detectEncoding(bytes) {
   if (highBytes === 0) {
     return { encoding: 'ASCII / UTF-8', decoder: 'utf-8', hasBOM: false, bomLength: 0, needsFix: false };
   }
-  if (isValidUtf8(bytes, length)) {
+  if (isValidUtf8(bytes)) {
     return { encoding: 'UTF-8 (no BOM)', decoder: 'utf-8', hasBOM: false, bomLength: 0, needsFix: false };
   }
   // Latin-1 and Windows-1252 differ only in 0x80–0x9F, so both use the same
@@ -114,6 +112,12 @@ export function decodeBytes(bytes, detected) {
   const body = bytes.subarray(detected.bomLength);
   if (detected.decoder === 'windows-1252') return decodeWindows1252(body);
   return new TextDecoder(detected.decoder).decode(body);
+}
+
+/** The text in a file, whichever of those encodings it was saved in. */
+export async function readTextFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return decodeBytes(bytes, detectEncoding(bytes));
 }
 
 /** UTF-8 bytes, optionally with a byte-order mark (Excel uses it to recognise UTF-8). */

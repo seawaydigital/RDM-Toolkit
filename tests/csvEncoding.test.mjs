@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectEncoding, decodeBytes, encodeUtf8 } from '../src/utils/csvEncoding.js';
+import { detectEncoding, decodeBytes, encodeUtf8, readTextFile } from '../src/utils/csvEncoding.js';
 
 const TEXT = 'name,city\nAndré,Québec\nZoë,Montréal\n';
 
@@ -68,4 +68,19 @@ test('Windows-1252 is decoded, including curly quotes', () => {
 test('encodeUtf8 adds a byte-order mark only when asked', () => {
   assert.deepEqual([...encodeUtf8('é')], [0xc3, 0xa9]);
   assert.deepEqual([...encodeUtf8('é', { bom: true })], [0xef, 0xbb, 0xbf, 0xc3, 0xa9]);
+});
+
+test('an accented character far into a long file still decides the encoding', () => {
+  const head = 'id,name\n' + '1,Smith\n'.repeat(5000);
+  const latin = Uint8Array.from([...head, ...'2,H'].map(c => c.charCodeAt(0)).concat([0xe9], [...'bert\n'].map(c => c.charCodeAt(0))));
+  const found = detectEncoding(latin);
+  assert.equal(found.decoder, 'windows-1252');
+  assert.ok(decodeBytes(latin, found).endsWith('2,Hébert\n'));
+});
+
+test('readTextFile reads UTF-16, UTF-8 and Windows-1252 files alike', async () => {
+  const asFile = bytes => ({ arrayBuffer: async () => Uint8Array.from(bytes).buffer });
+  assert.equal(await readTextFile(asFile([0xff, 0xfe, 0xe9, 0x00])), 'é');
+  assert.equal(await readTextFile(asFile([0xef, 0xbb, 0xbf, 0xc3, 0xa9])), 'é');
+  assert.equal(await readTextFile(asFile([0x61, 0xe9, 0x93])), 'aé“');
 });

@@ -7,7 +7,9 @@ import './styles/global.css';
 // require-trusted-types-for 'script', which (in Chromium) also gates the
 // Worker() constructor. pdfjs creates its worker from a string URL, so the
 // default policy vouches for script URLs — but only same-origin ones.
-// HTML sinks get no default policy: only DOMPurify's TrustedHTML is accepted.
+// HTML sinks accept only DOMPurify's TrustedHTML. The one string let through is
+// the empty one: Turndown parses '' when it loads to test the browser, and that
+// put two red errors in the console of a site that invites people to look there.
 if (window.trustedTypes?.createPolicy) {
   try {
     window.trustedTypes.createPolicy('default', {
@@ -16,6 +18,10 @@ if (window.trustedTypes?.createPolicy) {
           return url;
         }
         throw new TypeError(`Blocked cross-origin script URL: ${url}`);
+      },
+      createHTML(html) {
+        if (html === '') return html;
+        throw new TypeError('Blocked HTML that did not come from DOMPurify.');
       },
     });
   } catch {

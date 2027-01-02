@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
+import { announce } from '../../utils/announce';
 
 export default function RemoveDuplicateLines({ tool }) {
   const [inputText, setInputText] = useState('');
@@ -8,7 +9,6 @@ export default function RemoveDuplicateLines({ tool }) {
   const [caseSensitive, setCaseSensitive] = useState(true);
   const [trimWhitespace, setTrimWhitespace] = useState(true);
   const [duplicateCount, setDuplicateCount] = useState(null);
-  const [copied, setCopied] = useState(false);
 
   const handleRemoveDuplicates = useCallback(() => {
     const lines = inputText.split('\n');
@@ -31,31 +31,17 @@ export default function RemoveDuplicateLines({ tool }) {
 
     setOutputText(result.join('\n'));
     setDuplicateCount(removed);
+    announce(removed === 0 ? 'No duplicate lines found.' : `Removed ${removed} duplicate line${removed !== 1 ? 's' : ''}.`);
   }, [inputText, caseSensitive, trimWhitespace]);
 
-  const handleCopy = useCallback(async () => {
-    if (!outputText) return;
-    try {
-      await navigator.clipboard.writeText(outputText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = outputText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [outputText]);
 
   return (
     <div>
       <InfoCard description="Remove duplicate lines from text input. Preserves the first occurrence of each unique line. All processing happens in your browser — nothing is transmitted." />
 
+      <label className="text-tool-label" htmlFor="dl-text">Your text</label>
       <textarea
+        id="dl-text"
         className="text-tool-textarea"
         value={inputText}
         onChange={e => { setInputText(e.target.value); setDuplicateCount(null); setOutputText(''); }}
@@ -102,13 +88,11 @@ export default function RemoveDuplicateLines({ tool }) {
       {outputText && (
         <div className="find-replace-output">
           <div className="find-replace-output-header">
-            <span className="find-replace-output-title">Result</span>
-            <button className="text-tool-copy-btn" onClick={handleCopy}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <label className="find-replace-output-title" htmlFor="dl-output">Result</label>
+            <CopyButton text={outputText} />
           </div>
           <textarea
+            id="dl-output"
             className="text-tool-textarea"
             value={outputText}
             readOnly

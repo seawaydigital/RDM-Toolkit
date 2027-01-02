@@ -113,12 +113,12 @@ export default function FileSizeAnalyser({ tool, navigateTo }) {
             })}
           </div>
 
-          <div className="analyser-table">
-            <div className="analyser-table-header">
-              <span className="analyser-col-name">File Name</span>
-              <span className="analyser-col-type">Type</span>
-              <span className="analyser-col-size">Size</span>
-              <span className="analyser-col-date">Last Modified</span>
+          <div className="analyser-table" role="table" aria-label="Files">
+            <div className="analyser-table-header" role="row">
+              <span className="analyser-col-name" role="columnheader">File Name</span>
+              <span className="analyser-col-type" role="columnheader">Type</span>
+              <span className="analyser-col-size" role="columnheader">Size</span>
+              <span className="analyser-col-date" role="columnheader">Last Modified</span>
             </div>
             {files.map((file, index) => {
               const category = getFileCategory(file);
@@ -126,20 +126,20 @@ export default function FileSizeAnalyser({ tool, navigateTo }) {
               const barWidth = maxSize > 0 ? (file.size / maxSize) * 100 : 0;
 
               return (
-                <div key={`${file.name}-${index}`} className="analyser-row">
-                  <div className="analyser-row-main">
-                    <span className="analyser-col-name analyser-file-name" title={file.name}>
+                <div key={`${file.name}-${index}`} className="analyser-row" role="presentation">
+                  <div className="analyser-row-main" role="row">
+                    <span role="cell" className="analyser-col-name analyser-file-name" title={file.name}>
                       {file.name}
                     </span>
-                    <span className="analyser-col-type">
-                      <span className="analyser-type-badge" style={{ color: catInfo.color, background: `${catInfo.color}20` }}>
+                    <span className="analyser-col-type" role="cell">
+                      <span className="analyser-type-badge" style={{ borderColor: catInfo.color }}>
                         {catInfo.label}
                       </span>
                     </span>
-                    <span className="analyser-col-size">{formatFileSize(file.size)}</span>
-                    <span className="analyser-col-date">{formatDate(file.lastModified)}</span>
+                    <span className="analyser-col-size" role="cell">{formatFileSize(file.size)}</span>
+                    <span className="analyser-col-date" role="cell">{formatDate(file.lastModified)}</span>
                   </div>
-                  <div className="analyser-bar-track">
+                  <div className="analyser-bar-track" aria-hidden="true">
                     <div
                       className="analyser-bar-fill"
                       style={{ width: `${barWidth}%`, background: catInfo.color }}

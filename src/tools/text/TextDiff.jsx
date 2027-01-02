@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import InfoCard from '../../components/ui/InfoCard';
 import ErrorCard from '../../components/ui/ErrorCard';
+import { announce } from '../../utils/announce';
 
 function computeDiff(oldLines, newLines) {
   // Myers diff algorithm — simple O(ND) implementation
@@ -93,6 +94,7 @@ export default function TextDiff({ tool }) {
       const removed = diff.filter(d => d.type === 'removed').length;
       const unchanged = diff.filter(d => d.type === 'equal').length;
       setDiffResult({ lines: diff, added, removed, unchanged });
+      announce(`Comparison done: ${added} added, ${removed} removed, ${unchanged} unchanged.`);
     } catch (e) {
       setError('Something went wrong while comparing. Please try again.');
     }
@@ -106,8 +108,9 @@ export default function TextDiff({ tool }) {
 
       <div className="text-diff-inputs">
         <div className="text-diff-input-col">
-          <label className="text-diff-label">Original</label>
+          <label className="text-diff-label" htmlFor="td-original">Original</label>
           <textarea
+            id="td-original"
             className="text-tool-textarea"
             value={originalText}
             onChange={e => { setOriginalText(e.target.value); setDiffResult(null); }}
@@ -117,8 +120,9 @@ export default function TextDiff({ tool }) {
           />
         </div>
         <div className="text-diff-input-col">
-          <label className="text-diff-label">Modified</label>
+          <label className="text-diff-label" htmlFor="td-modified">Modified</label>
           <textarea
+            id="td-modified"
             className="text-tool-textarea"
             value={modifiedText}
             onChange={e => { setModifiedText(e.target.value); setDiffResult(null); }}
@@ -144,13 +148,16 @@ export default function TextDiff({ tool }) {
             <span className="text-diff-stat text-diff-stat--removed">-{diffResult.removed} removed</span>
             <span className="text-diff-stat text-diff-stat--unchanged">{diffResult.unchanged} unchanged</span>
           </div>
-          <div className="text-diff-output">
+          <div className="text-diff-output" tabIndex={0} role="region" aria-label="Line-by-line differences">
             {diffResult.lines.map((line, i) => (
               <div
                 key={i}
                 className={`text-diff-line text-diff-line--${line.type}`}
               >
-                <span className="text-diff-line-prefix">
+                {line.type !== 'equal' && (
+                  <span className="visually-hidden">{line.type === 'added' ? 'Added: ' : 'Removed: '}</span>
+                )}
+                <span className="text-diff-line-prefix" aria-hidden="true">
                   {line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}
                 </span>
                 <span className="text-diff-line-text">{line.text || '\u00A0'}</span>

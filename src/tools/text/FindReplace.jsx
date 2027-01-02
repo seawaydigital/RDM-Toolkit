@@ -1,7 +1,19 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Copy, Check } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import ErrorCard from '../../components/ui/ErrorCard';
+import { announce } from '../../utils/announce';
+
+function buildPattern({ findValue, useRegex, wholeWord, caseSensitive }) {
+  const flags = caseSensitive ? 'g' : 'gi';
+  if (useRegex) return new RegExp(wholeWord ? `\\b(?:${findValue})\\b` : findValue, flags);
+  const literal = findValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // \b only knows unaccented letters, so it would find "caf" inside "café".
+  return new RegExp(
+    wholeWord ? `(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])` : literal,
+    `${flags}u`,
+  );
+}
 
 export default function FindReplace({ tool }) {
   const [inputText, setInputText] = useState('');
@@ -10,64 +22,32 @@ export default function FindReplace({ tool }) {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
-  const [outputText, setOutputText] = useState('');
-  const [copied, setCopied] = useState(false);
+  // null until a replacement has run: an empty string is a real result, when
+  // every character matched and the replacement is blank.
+  const [outputText, setOutputText] = useState(null);
 
   const { matchCount, computedRegexError } = useMemo(() => {
     if (!findValue || !inputText) return { matchCount: 0, computedRegexError: null };
     try {
-      let pattern = findValue;
-      if (!useRegex) {
-        pattern = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      }
-      if (wholeWord) {
-        pattern = `\\b${pattern}\\b`;
-      }
-      const flags = caseSensitive ? 'g' : 'gi';
-      const regex = new RegExp(pattern, flags);
-      const matches = inputText.match(regex);
+      const matches = inputText.match(buildPattern({ findValue, useRegex, wholeWord, caseSensitive }));
       return { matchCount: matches ? matches.length : 0, computedRegexError: null };
     } catch (e) {
-      return { matchCount: 0, computedRegexError: `Invalid regex: ${e.message}` };
+      return { matchCount: 0, computedRegexError: `That regular expression is not valid: ${e.message}` };
     }
   }, [inputText, findValue, caseSensitive, useRegex, wholeWord]);
 
   const handleReplaceAll = useCallback(() => {
     if (!findValue || !inputText) return;
     try {
-      let pattern = findValue;
-      if (!useRegex) {
-        pattern = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      }
-      if (wholeWord) {
-        pattern = `\\b${pattern}\\b`;
-      }
-      const flags = caseSensitive ? 'g' : 'gi';
-      const regex = new RegExp(pattern, flags);
-      const result = inputText.replace(regex, replaceValue);
-      setOutputText(result);
+      const pattern = buildPattern({ findValue, useRegex, wholeWord, caseSensitive });
+      // "$&", "$1" and "$$" mean something in a regular-expression replacement.
+      // In a plain one they are ordinary characters, so the text goes in as typed.
+      setOutputText(inputText.replace(pattern, useRegex ? replaceValue : () => replaceValue));
+      announce(`Replaced ${matchCount} match${matchCount !== 1 ? 'es' : ''}. The result is below.`);
     } catch {
       // Error already shown via matchCount memo
     }
-  }, [inputText, findValue, replaceValue, caseSensitive, useRegex, wholeWord]);
-
-  const handleCopy = useCallback(async () => {
-    if (!outputText) return;
-    try {
-      await navigator.clipboard.writeText(outputText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = outputText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [outputText]);
+  }, [inputText, findValue, replaceValue, caseSensitive, useRegex, wholeWord, matchCount]);
 
   return (
     <div>
@@ -75,10 +55,12 @@ export default function FindReplace({ tool }) {
 
       {computedRegexError && <ErrorCard message={computedRegexError} />}
 
+      <label className="text-tool-label" htmlFor="fr-text">Your text</label>
       <textarea
+        id="fr-text"
         className="text-tool-textarea"
         value={inputText}
-        onChange={e => { setInputText(e.target.value); setOutputText(''); }}
+        onChange={e => { setInputText(e.target.value); setOutputText(null); }}
         placeholder="Paste or type your text here..."
         rows={10}
         spellCheck={false}
@@ -87,22 +69,24 @@ export default function FindReplace({ tool }) {
       <div className="find-replace-controls">
         <div className="find-replace-fields">
           <div className="find-replace-field">
-            <label className="find-replace-label">Find</label>
+            <label className="find-replace-label" htmlFor="fr-find">Find</label>
             <input
+              id="fr-find"
               type="text"
               className="find-replace-input"
               value={findValue}
-              onChange={e => { setFindValue(e.target.value); setOutputText(''); }}
+              onChange={e => { setFindValue(e.target.value); setOutputText(null); }}
               placeholder="Search text or pattern..."
             />
           </div>
           <div className="find-replace-field">
-            <label className="find-replace-label">Replace with</label>
+            <label className="find-replace-label" htmlFor="fr-replace">Replace with</label>
             <input
+              id="fr-replace"
               type="text"
               className="find-replace-input"
               value={replaceValue}
-              onChange={e => setReplaceValue(e.target.value)}
+              onChange={e => { setReplaceValue(e.target.value); setOutputText(null); }}
               placeholder="Replacement text..."
             />
           </div>
@@ -113,7 +97,7 @@ export default function FindReplace({ tool }) {
             <input
               type="checkbox"
               checked={caseSensitive}
-              onChange={e => setCaseSensitive(e.target.checked)}
+              onChange={e => { setCaseSensitive(e.target.checked); setOutputText(null); }}
             />
             <span>Case sensitive</span>
           </label>
@@ -121,22 +105,22 @@ export default function FindReplace({ tool }) {
             <input
               type="checkbox"
               checked={useRegex}
-              onChange={e => setUseRegex(e.target.checked)}
+              onChange={e => { setUseRegex(e.target.checked); setOutputText(null); }}
             />
-            <span>Regex</span>
+            <span>Regular expression</span>
           </label>
           <label className="text-tool-toggle">
             <input
               type="checkbox"
               checked={wholeWord}
-              onChange={e => setWholeWord(e.target.checked)}
+              onChange={e => { setWholeWord(e.target.checked); setOutputText(null); }}
             />
             <span>Whole word</span>
           </label>
         </div>
 
         <div className="find-replace-actions">
-          <span className="find-replace-match-count">
+          <span className="find-replace-match-count" role="status">
             {findValue ? `${matchCount} match${matchCount !== 1 ? 'es' : ''}` : ''}
           </span>
           <button
@@ -150,16 +134,14 @@ export default function FindReplace({ tool }) {
         </div>
       </div>
 
-      {outputText && (
+      {outputText !== null && (
         <div className="find-replace-output">
           <div className="find-replace-output-header">
-            <span className="find-replace-output-title">Result</span>
-            <button className="text-tool-copy-btn" onClick={handleCopy}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <label className="find-replace-output-title" htmlFor="fr-output">Result</label>
+            <CopyButton text={outputText} />
           </div>
           <textarea
+            id="fr-output"
             className="text-tool-textarea"
             value={outputText}
             readOnly

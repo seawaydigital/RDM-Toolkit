@@ -69,7 +69,7 @@ const STACK = [
       'Certificate-based digital signatures (Use a certificate)',
     ],
     link: 'https://get.adobe.com/reader/',
-    linkLabel: 'Download free',
+    linkLabel: 'Download Acrobat Reader',
   },
   {
     id: 'microsoft',
@@ -113,7 +113,7 @@ const STACK = [
       'Open source, for Windows, Mac and Linux',
     ],
     link: 'https://www.libreoffice.org',
-    linkLabel: 'Download free',
+    linkLabel: 'Download LibreOffice',
   },
 ];
 
@@ -486,18 +486,18 @@ export default function AcrobatAlternative() {
           </span>
         </p>
         <div className="aa-table-wrap" tabIndex={0} role="region" aria-label="Task coverage table">
-          <table className="aa-table">
+          <table className="aa-table" aria-label="Acrobat tasks and their free alternatives">
             <thead>
               <tr>
-                <th>Task</th>
-                <th>Free alternative</th>
+                <th scope="col">Task</th>
+                <th scope="col">Free alternative</th>
               </tr>
             </thead>
             <tbody>
               {TASK_GROUPS.map((group) => (
                 <Fragment key={group.group}>
                   <tr className="aa-table-group">
-                    <td colSpan={2}>{group.group}</td>
+                    <th scope="colgroup" colSpan={2}>{group.group}</th>
                   </tr>
                   {group.tasks.map((row) => {
                     const meta = BADGE_META[row.badge] ?? BADGE_META.gap;
@@ -517,24 +517,13 @@ export default function AcrobatAlternative() {
                           )}
                         </td>
                         <td className="aa-table-coverage">
-                          {href ? (
-                            <a
-                              href={href}
-                              className="aa-badge aa-badge--link"
-                              style={{ color: meta.color, background: meta.bg }}
-                            >
-                              <CheckCircle2 size={12} />
-                              {row.label}
-                            </a>
-                          ) : (
-                            <span
-                              className="aa-badge"
-                              style={{ color: meta.color, background: meta.bg }}
-                            >
-                              <BadgeIcon size={12} />
-                              {row.label}
-                            </span>
-                          )}
+                          <span
+                            className="aa-badge"
+                            style={{ color: meta.color, background: meta.bg }}
+                          >
+                            <BadgeIcon size={12} />
+                            {row.label}
+                          </span>
                         </td>
                       </tr>
                     );

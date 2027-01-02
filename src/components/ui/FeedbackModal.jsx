@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Mail, Copy, Check, ShieldAlert } from 'lucide-react';
+import { X, Mail, ShieldAlert } from 'lucide-react';
+import CopyButton from './CopyButton';
 import { INSTITUTION } from '../../data/institutionConfig';
+import { useModalFocus } from '../../hooks/useModalFocus';
 
 function buildIssueBody({ description, context, includeLog, log }) {
   const lines = [
@@ -37,83 +39,33 @@ function buildMailtoHref({ description, context, includeLog, log }) {
 export default function FeedbackModal({ isOpen, onClose, context, log }) {
   const [description, setDescription] = useState('');
   const [includeLog, setIncludeLog] = useState(Boolean(log && log.length));
-  const [copied, setCopied] = useState(false);
+  const dialogRef = useRef(null);
   const textareaRef = useRef(null);
+  useModalFocus(dialogRef, { active: isOpen, onClose, initialFocusRef: textareaRef });
 
   useEffect(() => {
     if (!isOpen) {
       setDescription('');
-      setCopied(false);
     } else {
       setIncludeLog(Boolean(log && log.length));
-      setTimeout(() => textareaRef.current?.focus(), 40);
     }
   }, [isOpen, log]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const previouslyFocused = document.activeElement;
-
-    function onKey(e) {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab') {
-        // Simple focus trap: cycle Tab within the modal
-        const modal = document.querySelector('.feedback-modal');
-        if (!modal) return;
-        const focusable = modal.querySelectorAll(
-          'button, [href], input, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    window.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-        previouslyFocused.focus();
-      }
-    };
-  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const payload = { description, context, includeLog, log };
 
-  async function handleCopyLog() {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(log || [], null, 2));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // clipboard blocked — fall through silently
-    }
-  }
-
   return (
     <div className="feedback-modal-backdrop" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="feedback-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="feedback-modal-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="feedback-modal-header">
+        <div className="feedback-modal-header">
           <h2 id="feedback-modal-title" className="feedback-modal-title">
             {context.errorMessage ? 'Report this problem' : 'Send feedback'}
           </h2>
@@ -123,15 +75,15 @@ export default function FeedbackModal({ isOpen, onClose, context, log }) {
             className="feedback-modal-close"
             aria-label="Close feedback"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
-        </header>
+        </div>
 
         <div className="feedback-modal-body">
           <p className="feedback-modal-lede">
             {context.errorMessage
-              ? `Sorry about this — the ${context.toolId || 'tool'} ran into an error. Your files are still safe in your browser. A short note about what you were doing will help us fix it.`
-              : 'Spot a bug, missing feature, or confusing step? Tell us what happened. Your files never leave your device — only the text you write here gets sent.'}
+              ? 'This tool ran into an error. Your files are still on your device. A short note about what you were doing will help us fix it.'
+              : 'Spot a bug, a missing feature or a confusing step? Tell us what happened. Your files never leave your device: the email holds only what you write here and the details listed below.'}
           </p>
 
           <label className="feedback-modal-label" htmlFor="feedback-description">
@@ -144,14 +96,14 @@ export default function FeedbackModal({ isOpen, onClose, context, log }) {
             rows={5}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="e.g. I uploaded a 40-page PDF to Compress PDF and got an error…"
+            placeholder="e.g. I opened a 40-page PDF in Compress PDF and got an error…"
           />
 
           <div className="feedback-modal-context">
             <div className="feedback-modal-context-title">Included automatically:</div>
             <ul className="feedback-modal-context-list">
-              <li>Tool / page: <code>{context.toolId || context.page || 'home'}</code></li>
-              <li>Browser + viewport size</li>
+              <li>Tool or page, and its address: <code>{context.toolId || context.page || 'home'}</code></li>
+              <li>Browser version, window size and whether you are online</li>
               {context.errorMessage && <li>Error message + stack trace</li>}
             </ul>
           </div>
@@ -173,32 +125,24 @@ export default function FeedbackModal({ isOpen, onClose, context, log }) {
           <div className="feedback-modal-privacy">
             <ShieldAlert size={14} aria-hidden="true" />
             <span>
-              Nothing is uploaded. Clicking the button below opens your email client in a new tab,
-              where you can review and send.
+              Nothing is uploaded. The first button opens a draft in your email program for you to
+              review and send. If nothing opens, copy the message and email it to{' '}
+              {INSTITUTION.rdmEmail}.
             </span>
           </div>
         </div>
 
-        <footer className="feedback-modal-footer">
+        <div className="feedback-modal-footer">
           <a
             href={buildMailtoHref(payload)}
             className="feedback-modal-cta feedback-modal-cta--primary"
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Mail size={15} /> Email us ({INSTITUTION.rdmEmail})
+            <Mail size={15} aria-hidden="true" /> Email us ({INSTITUTION.rdmEmail})
           </a>
-          {log && log.length > 0 && (
-            <button
-              type="button"
-              className="feedback-modal-cta feedback-modal-cta--ghost"
-              onClick={handleCopyLog}
-            >
-              {copied ? <Check size={15} /> : <Copy size={15} />}
-              {copied ? 'Copied!' : 'Copy log only'}
-            </button>
-          )}
-        </footer>
+          <CopyButton className="feedback-modal-cta feedback-modal-cta--ghost" text={() => buildIssueBody(payload)} label="Copy message" />
+        </div>
       </div>
     </div>
   );

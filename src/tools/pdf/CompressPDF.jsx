@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { PDFDocument, PDFName, PDFDict, PDFRawStream, PDFArray, PDFNumber } from '@cantoo/pdf-lib';
 import { OPS } from 'pdfjs-dist';
 import InfoCard from '../../components/ui/InfoCard';
+import { listPageImages } from '../../utils/pdfPageImages';
 import DropZone from '../../components/ui/DropZone';
 import ResultPanel from '../../components/ui/ResultPanel';
 import ErrorCard from '../../components/ui/ErrorCard';
@@ -57,23 +58,11 @@ async function analyzePdfContent(pdfJsDoc) {
   for (let i = 1; i <= total; i++) {
     const page = await pdfJsDoc.getPage(i);
     const ops = await page.getOperatorList();
-    let pageHasLarge = false;
-    for (let j = 0; j < ops.fnArray.length; j++) {
-      const fn = ops.fnArray[j];
-      if (fn === OPS.paintImageXObject || fn === OPS.paintJpegImageXObject) {
-        try {
-          const imageName = ops.argsArray[j][0];
-          const imgData = page.objs.get(imageName);
-          if (imgData && imgData.width >= IMAGE_MIN_DIM && imgData.height >= IMAGE_MIN_DIM) {
-            totalImages++;
-            pageHasLarge = true;
-          }
-        } catch {
-          // image not yet resolved; skip
-        }
-      }
-    }
-    if (pageHasLarge) pagesWithLargeImages++;
+    const large = listPageImages(ops, OPS).filter(
+      ({ width, height }) => width >= IMAGE_MIN_DIM && height >= IMAGE_MIN_DIM,
+    );
+    totalImages += large.length;
+    if (large.length > 0) pagesWithLargeImages++;
     page.cleanup();
   }
   return {
@@ -886,7 +875,7 @@ export default function CompressPDF({ tool, navigateTo }) {
       )}
 
       {isBusy && (
-        <div className="compress-progress">
+        <div className="compress-progress" role="status">
           <Loader2 size={16} className="action-button-spinner" />
           {busyMsg}
         </div>
@@ -939,10 +928,10 @@ export default function CompressPDF({ tool, navigateTo }) {
 
         return (
           <div className="compress-results">
-            <h3 className="compress-results-title">
+            <h2 className="compress-results-title">
               Smart compression
               <span className="compress-results-sub">Keeps text selectable</span>
-            </h3>
+            </h2>
 
             {visiblePresets.length === 0 ? (
               <div className="compress-no-gains">
@@ -1055,10 +1044,10 @@ export default function CompressPDF({ tool, navigateTo }) {
             {/* Aggressive (whole-page raster) presets, revealed on demand */}
             {aggressiveRevealed && rasterEstimates && (
               <div className="compress-aggressive-section">
-                <h4 className="compress-results-title compress-results-title--sub">
+                <h3 className="compress-results-title compress-results-title--sub">
                   Aggressive compression
                   <span className="compress-results-sub">Flattens text to images</span>
-                </h4>
+                </h3>
                 <div className="compress-presets">
                   {RASTER_PRESETS.filter(p => {
                     if (presetResults[`raster-${p.id}`]) return true;
@@ -1196,10 +1185,10 @@ export default function CompressPDF({ tool, navigateTo }) {
 
         return (
           <div className="compress-results">
-            <h3 className="compress-results-title">
+            <h2 className="compress-results-title">
               Aggressive compression
               <span className="compress-results-sub">Flattens text to images</span>
-            </h3>
+            </h2>
             {hiddenCount > 0 && (
               <p className="compress-results-note">
                 {hiddenCount === 1
@@ -1291,6 +1280,19 @@ export default function CompressPDF({ tool, navigateTo }) {
           </div>
         );
       })()}
+
+      {structuralResult && file && structuralResult.size > file.size * 0.98 && (
+        <div className="compress-no-gains" role="status">
+          <Info size={18} />
+          <div>
+            <strong>This PDF is already about as small as it gets</strong>
+            <p>
+              It is mostly text, and cleaning up its structure saved almost nothing. Your original
+              file is as good as the copy below. If it is too big to send, split it instead.
+            </p>
+          </div>
+        </div>
+      )}
 
       {structuralResult && file && (
         <ResultPanel

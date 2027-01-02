@@ -2,6 +2,8 @@ import { useState, useCallback, useRef } from 'react';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
 import InfoCard from '../../components/ui/InfoCard';
+import ToggleGroup from '../../components/ui/ToggleGroup';
+import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ErrorCard from '../../components/ui/ErrorCard';
@@ -144,6 +146,7 @@ export default function PDFToImages({ tool, navigateTo }) {
           zipSize: zipBlob.size,
         });
       }
+      announce(`Converted ${pageCount} page${pageCount !== 1 ? 's' : ''}. The downloads are below.`);
     } catch (e) {
       console.error('[PDFToImages]', e);
       setError('Something went wrong while converting pages to images. Please try again.');
@@ -191,9 +194,9 @@ export default function PDFToImages({ tool, navigateTo }) {
         <InfoCard description={tool.description} />
 
         <div style={{ marginBottom: 'var(--space-lg)' }}>
-          <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 'var(--space-md)' }}>
+          <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 'var(--space-md)' }}>
             Converted {result.files.length} page{result.files.length !== 1 ? 's' : ''} to {format.toUpperCase()}
-          </h3>
+          </h2>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
             {result.files.map((f, i) => (
@@ -219,7 +222,7 @@ export default function PDFToImages({ tool, navigateTo }) {
                   }}
                 >
                   <Download size={14} />
-                  Download
+                  Download<span className="visually-hidden"> {f.filename}</span>
                 </button>
               </div>
             ))}
@@ -296,39 +299,20 @@ export default function PDFToImages({ tool, navigateTo }) {
             marginBottom: 'var(--space-lg)',
             display: 'flex', flexDirection: 'column', gap: 'var(--space-md)',
           }}>
-            <p style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-              Export Options
-            </p>
+            <h2 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+              Export options
+            </h2>
 
-            {/* Format */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Format</label>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-                {FORMATS.map(f => (
-                  <button
-                    key={f.value}
-                    onClick={() => setFormat(f.value)}
-                    style={{
-                      padding: '5px 12px', fontSize: 12, fontWeight: 500,
-                      borderRadius: 'var(--radius-sm)',
-                      background: format === f.value ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                      color: format === f.value ? '#0F172A' : 'var(--text-primary)',
-                      border: format === f.value ? 'none' : '1px solid var(--border)',
-                    }}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ToggleGroup label="Format" value={format} onChange={setFormat} options={FORMATS} />
 
             {/* Quality (JPG only) */}
             {format === 'jpg' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                <label htmlFor="p2i-quality" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   Quality: {quality}%
                 </label>
                 <input
+                  id="p2i-quality"
                   type="range"
                   min="60"
                   max="100"
@@ -342,25 +326,8 @@ export default function PDFToImages({ tool, navigateTo }) {
 
             {/* Scale */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>Scale</label>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-                {SCALES.map(s => (
-                  <button
-                    key={s.value}
-                    onClick={() => setScale(s.value)}
-                    style={{
-                      padding: '5px 12px', fontSize: 12, fontWeight: 500,
-                      borderRadius: 'var(--radius-sm)',
-                      background: scale === s.value ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                      color: scale === s.value ? '#0F172A' : 'var(--text-primary)',
-                      border: scale === s.value ? 'none' : '1px solid var(--border)',
-                    }}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+              <ToggleGroup label="Scale" value={scale} onChange={setScale} options={SCALES} />
+              <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                 Higher scale = larger, sharper images. 2x is recommended for most uses.
               </p>
             </div>

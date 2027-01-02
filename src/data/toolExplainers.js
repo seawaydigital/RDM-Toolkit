@@ -353,7 +353,7 @@ const EXPLAINERS = {
       'Only the sanitized HTML is inserted into the preview. You can read the result side-by-side with your source, or download it as a standalone .html file.',
     ],
     technicalDetails: {
-      library: '<code>dompurify</code> v3.4.18 for sanitization; a custom lightweight Markdown parser.',
+      library: '<code>dompurify</code> v3.5.2 for sanitization; a custom lightweight Markdown parser.',
       flow: [
         '<code>parseMarkdown(text)</code> handles headings, bold/italic, inline/block code, blockquotes, bullet and numbered lists, and links.',
         '<code>DOMPurify.sanitize(html, { ALLOWED_TAGS, ALLOWED_ATTR: [\'href\', \'src\', \'alt\', \'target\', \'rel\'], ALLOWED_URI_REGEXP, RETURN_TRUSTED_TYPE: true })</code> — a strict allowlist of 20 formatting tags and 5 attributes (no <code>style</code>, no event handlers). Links may only use http(s), mailto, tel or relative URLs, so script-style and embedded-data URLs are removed. The result is a Trusted Types object, the only form the page’s Content Security Policy lets into the DOM.',

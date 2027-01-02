@@ -5,6 +5,7 @@ import { SortableContext, rectSortingStrategy, useSortable, arrayMove } from '@d
 import { CSS } from '@dnd-kit/utilities';
 import { PDFDocument, degrees } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
+import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -73,7 +74,7 @@ function SortableFileCard({ item, onRemove, onRotate, onMove, index, fileCount, 
         className="merge-file-drag-handle"
         {...attributes}
         {...listeners}
-        aria-label="Drag to reorder"
+        aria-label={`Reorder ${item.name}: drag, or press Space and use the arrow keys`}
       >
         <div
           className="merge-file-thumb-wrap"
@@ -91,13 +92,13 @@ function SortableFileCard({ item, onRemove, onRotate, onMove, index, fileCount, 
       <div className="merge-file-info">
         <p className="merge-file-name" title={item.name}>{item.name}</p>
         <p className="merge-file-meta">
-          {item.pageCount != null ? `${item.pageCount}p` : ''}
+          {item.pageCount != null ? `${item.pageCount} page${item.pageCount !== 1 ? 's' : ''}` : ''}
           {item.pageCount != null && ' · '}
           {formatFileSize(item.size)}
         </p>
         {item.encrypted && (
           <p className="merge-file-encrypted">
-            <AlertTriangle size={12} /> Encrypted
+            <AlertTriangle size={12} /> Locked, left out
           </p>
         )}
         {item.hasFormFields && (
@@ -108,19 +109,19 @@ function SortableFileCard({ item, onRemove, onRotate, onMove, index, fileCount, 
       </div>
       {!item.encrypted && (
         <div className="merge-file-controls">
-          <label htmlFor={`${item.id}-page`}>Preview page</label>
+          <label htmlFor={`${item.id}-page`}>Preview page<span className="visually-hidden"> of {item.name}</span></label>
           <select id={`${item.id}-page`} value={pageIndex} onChange={event => setPageIndex(Number(event.target.value))}>
             {item.rotations.map((_, i) => <option key={i} value={i}>{i + 1} of {item.pageCount}</option>)}
           </select>
           <span aria-live="polite">Added rotation: {rotation}°</span>
-          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, pageIndex)}>Rotate page 90°</button>
-          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, null)}>Rotate all pages 90°</button>
-          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, null, true)}>Reset rotations</button>
+          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, pageIndex)}>Rotate page 90°<span className="visually-hidden">, {item.name} page {pageIndex + 1}</span></button>
+          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, null)}>Rotate all pages 90°<span className="visually-hidden">, {item.name}</span></button>
+          <button className="rotate-toolbar-btn" onClick={() => onRotate(item.id, null, true)}>Reset rotations<span className="visually-hidden">, {item.name}</span></button>
         </div>
       )}
       <div className="merge-file-controls">
-        <button className="rotate-toolbar-btn" disabled={index === 0} onClick={() => onMove(index, index - 1)} aria-label={`Move ${item.name} earlier`}>Move earlier</button>
-        <button className="rotate-toolbar-btn" disabled={index === fileCount - 1} onClick={() => onMove(index, index + 1)} aria-label={`Move ${item.name} later`}>Move later</button>
+        <button className="rotate-toolbar-btn" disabled={index === 0} onClick={() => onMove(index, index - 1)}>Move earlier<span className="visually-hidden">, {item.name}</span></button>
+        <button className="rotate-toolbar-btn" disabled={index === fileCount - 1} onClick={() => onMove(index, index + 1)}>Move later<span className="visually-hidden">, {item.name}</span></button>
       </div>
     </div>
   );
@@ -229,7 +230,8 @@ export default function MergePDFs({ tool, navigateTo }) {
 
   const handleMove = useCallback((from, to) => {
     setFiles(prev => arrayMove(prev, from, to));
-  }, []);
+    announce(`${files[from].name} is now file ${to + 1} of ${files.length}.`);
+  }, [files]);
 
   const handleMerge = useCallback(async () => {
     setLoading(true);
@@ -304,7 +306,7 @@ export default function MergePDFs({ tool, navigateTo }) {
         description="Combine PDFs and fix page orientation in one export. Arrange files, choose a page to preview and rotate, or rotate all pages in a file. Rotations are clockwise and added to the original orientation. Everything happens in your browser."
       />
 
-      {error === '__encrypted__' ? (
+      {error === '__encrypted__' || files.some(f => f.encrypted) ? (
         <EncryptedPDFError onNavigate={navigateTo} />
       ) : error ? (
         <ErrorCard title="Error" message={error} />

@@ -124,7 +124,7 @@ export const CATEGORIES = [
     description: 'File verification, encoding detection, and checksum tools.',
     tools: [
       { id: 'magic-byte-checker', name: 'Magic Byte Checker', slug: null, description: 'Verify a file\'s true format by reading its binary signature.', tags: ['data-integrity', 'file-format'], related: ['sha256-hasher', 'encoding-detector', 'checksum-verifier'] },
-      { id: 'checksum-verifier', name: 'Checksum Batch Verifier', slug: null, description: 'Verify a manifest of checksums against uploaded files for data integrity.', tags: ['data-integrity', 'security', 'research', 'fingerprint', 'manifest', 'sha256sums'], related: ['sha256-hasher', 'magic-byte-checker', 'extract-zip'] },
+      { id: 'checksum-verifier', name: 'Checksum Batch Verifier', slug: null, description: 'Check files against a list of checksums, or create that list, to show that nothing changed.', tags: ['data-integrity', 'security', 'research', 'fingerprint', 'manifest', 'sha256sums'], related: ['sha256-hasher', 'magic-byte-checker', 'extract-zip'] },
       { id: 'encoding-detector', name: 'Character Encoding Detector', slug: null, description: 'Identify the character encoding of any text file.', tags: ['file-format', 'data-integrity'], related: ['csv-encoding-fixer', 'magic-byte-checker'] },
     ],
   },

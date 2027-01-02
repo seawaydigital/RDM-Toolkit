@@ -6,9 +6,9 @@ export default function InfoCard({ description, limitations }) {
   return (
     <div className="info-card">
       <div className="info-card-badges">
-        <span className="info-card-badge">{'\u25CF'} Works in your browser</span>
-        <span className="info-card-badge">{'\u25CF'} Your files never leave your device</span>
-        <span className="info-card-badge">{'\u25CF'} No account</span>
+        <span className="info-card-badge"><span aria-hidden="true">{'\u25CF'}</span> Works in your browser</span>
+        <span className="info-card-badge"><span aria-hidden="true">{'\u25CF'}</span> Your files never leave your device</span>
+        <span className="info-card-badge"><span aria-hidden="true">{'\u25CF'}</span> No account</span>
       </div>
 
       {limitations && limitations.length > 0 && (
@@ -19,9 +19,9 @@ export default function InfoCard({ description, limitations }) {
             aria-expanded={limitationsOpen}
             type="button"
           >
-            <span className="info-card-limitations-icon">&#9888;</span>
+            <span className="info-card-limitations-icon" aria-hidden="true">&#9888;</span>
             Limitations
-            <span className="info-card-limitations-chevron">
+            <span className="info-card-limitations-chevron" aria-hidden="true">
               {limitationsOpen ? '\u25B2' : '\u25BC'}
             </span>
           </button>

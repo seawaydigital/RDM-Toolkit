@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { OPS } from 'pdfjs-dist';
 import JSZip from 'jszip';
 import InfoCard from '../../components/ui/InfoCard';
+import { listPageImages, resolvePageImage, toRgba } from '../../utils/pdfPageImages';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -12,34 +13,24 @@ import { PDF_VALIDATION, validatePDFHeader, formatFileSize } from '../../utils/f
 import { buildOutputFilename } from '../../utils/filename';
 import { renderAllThumbnails, loadPdfDocument, destroyPdfDocument } from '../../utils/pdfThumbnails';
 
-/**
- * Resolve the pdfjs image object behind a paintImage* operator.
- *
- * pdfjs 6 changed `objs.get(objId)` to throw when the object has not been
- * resolved yet, and right after `getOperatorList()` the worker is usually
- * still decoding — so the old synchronous read finds nothing. The callback
- * form fires as soon as the data lands; the timeout keeps an image the worker
- * never delivers from stalling the whole extraction.
- *
- * v6 also hands back `{ bitmap: ImageBitmap, width, height }` rather than raw
- * `data`, which the drawing code below already handles.
- */
-function resolveImageObject(page, objId, timeoutMs = 15000) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => finish(null), timeoutMs);
-    function finish(value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    }
-    try {
-      page.objs.get(objId, finish);
-    } catch {
-      finish(null);
-    }
-  });
+function drawImage(image) {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  if (image.bitmap) {
+    ctx.drawImage(image.bitmap, 0, 0);
+    return canvas;
+  }
+  const rgba = toRgba(image);
+  if (!rgba) return null;
+  ctx.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
+  return canvas;
+}
+
+async function fingerprint(blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16)).join('.');
 }
 
 export default function ExtractImagesFromPDF({ tool, navigateTo }) {
@@ -53,6 +44,7 @@ export default function ExtractImagesFromPDF({ tool, navigateTo }) {
   const [result, setResult] = useState(null);
   const [extractedPreviews, setExtractedPreviews] = useState([]);
   const [imageCount, setImageCount] = useState(null);
+  const [failedCount, setFailedCount] = useState(0);
   const [thumbSize, setThumbSize] = useState(160);
 
   const handleFileSelected = useCallback(async ([selectedFile]) => {
@@ -131,99 +123,36 @@ export default function ExtractImagesFromPDF({ tool, navigateTo }) {
 
       const zip = new JSZip();
       const previews = [];
+      const seen = new Set();
       let totalImages = 0;
+      let failed = 0;
 
       for (let i = 1; i <= pdfJsDoc.numPages; i++) {
         const page = await pdfJsDoc.getPage(i);
         const operatorList = await page.getOperatorList();
 
-        for (let j = 0; j < operatorList.fnArray.length; j++) {
-          const fn = operatorList.fnArray[j];
+        for (const item of listPageImages(operatorList, OPS)) {
+          try {
+            const image = await resolvePageImage(page, item);
+            if (!image) { failed++; continue; }
+            // Very small images are almost always rules, bullets and other artwork.
+            if (image.width < 10 || image.height < 10) continue;
 
-          if (
-            fn === OPS.paintImageXObject ||
-            fn === OPS.paintJpegImageXObject
-          ) {
-            const imageName = operatorList.argsArray[j][0];
+            const canvas = drawImage(image);
+            const blob = canvas && await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+            if (!blob) { failed++; continue; }
 
-            try {
-              const imgData = await resolveImageObject(page, imageName);
-              if (!imgData) continue;
+            // A letterhead drawn on every page is one image, not one per page.
+            const key = await fingerprint(blob);
+            if (seen.has(key)) continue;
+            seen.add(key);
 
-              // Skip very small images (likely artifacts or masks)
-              if (imgData.width < 10 || imgData.height < 10) continue;
-
-              totalImages++;
-              const imgIndex = totalImages;
-
-              const canvas = document.createElement('canvas');
-              canvas.width = imgData.width;
-              canvas.height = imgData.height;
-              const ctx = canvas.getContext('2d');
-
-              // Handle different image data formats
-              let imageDataObj;
-              if (imgData.data instanceof Uint8ClampedArray) {
-                // RGBA data
-                if (imgData.data.length === imgData.width * imgData.height * 4) {
-                  imageDataObj = new ImageData(imgData.data, imgData.width, imgData.height);
-                } else if (imgData.data.length === imgData.width * imgData.height * 3) {
-                  // RGB data - convert to RGBA
-                  const rgba = new Uint8ClampedArray(imgData.width * imgData.height * 4);
-                  for (let k = 0; k < imgData.width * imgData.height; k++) {
-                    rgba[k * 4] = imgData.data[k * 3];
-                    rgba[k * 4 + 1] = imgData.data[k * 3 + 1];
-                    rgba[k * 4 + 2] = imgData.data[k * 3 + 2];
-                    rgba[k * 4 + 3] = 255;
-                  }
-                  imageDataObj = new ImageData(rgba, imgData.width, imgData.height);
-                } else {
-                  // Grayscale or other format
-                  const rgba = new Uint8ClampedArray(imgData.width * imgData.height * 4);
-                  const bytesPerPixel = imgData.data.length / (imgData.width * imgData.height);
-                  for (let k = 0; k < imgData.width * imgData.height; k++) {
-                    const val = imgData.data[Math.floor(k * bytesPerPixel)];
-                    rgba[k * 4] = val;
-                    rgba[k * 4 + 1] = val;
-                    rgba[k * 4 + 2] = val;
-                    rgba[k * 4 + 3] = 255;
-                  }
-                  imageDataObj = new ImageData(rgba, imgData.width, imgData.height);
-                }
-                ctx.putImageData(imageDataObj, 0, 0);
-              } else if (imgData.src) {
-                // It's an HTMLImageElement or similar with a src
-                ctx.drawImage(imgData, 0, 0);
-              } else if (imgData instanceof HTMLCanvasElement) {
-                ctx.drawImage(imgData, 0, 0);
-              } else if (imgData.bitmap) {
-                ctx.drawImage(imgData.bitmap, 0, 0);
-              } else {
-                // Skip unsupported format
-                canvas.remove();
-                totalImages--;
-                continue;
-              }
-
-              const blob = await new Promise((resolve) =>
-                canvas.toBlob(resolve, 'image/png')
-              );
-
-              if (blob) {
-                const filename = `page${i}_image${imgIndex}.png`;
-                zip.file(filename, blob);
-
-                // Keep a preview for the first 20 images
-                if (previews.length < 20) {
-                  previews.push(canvas.toDataURL('image/png'));
-                }
-              }
-
-              canvas.remove();
-            } catch (e) {
-              console.error('Image extraction failed:', e);
-              // Skip images that fail to extract
-            }
+            totalImages++;
+            zip.file(`page${i}_image${totalImages}.png`, blob);
+            if (previews.length < 20) previews.push(canvas.toDataURL('image/png'));
+          } catch (e) {
+            console.error('Image extraction failed:', e);
+            failed++;
           }
         }
 
@@ -233,12 +162,15 @@ export default function ExtractImagesFromPDF({ tool, navigateTo }) {
       destroyPdfDocument(pdfJsDoc);
 
       if (totalImages === 0) {
-        setError('No extractable images were found in this PDF.');
+        setError(failed > 0
+          ? 'This PDF has images, but your browser could not decode them.'
+          : 'No images were found in this PDF.');
         setLoading(false);
         return;
       }
 
       setImageCount(totalImages);
+      setFailedCount(failed);
       setExtractedPreviews(previews);
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
@@ -293,8 +225,9 @@ export default function ExtractImagesFromPDF({ tool, navigateTo }) {
 
         {imageCount != null && (
           <p className="extract-summary">
-            Found {imageCount} image{imageCount !== 1 ? 's' : ''} across {pageCount} page
-            {pageCount !== 1 ? 's' : ''}.
+            Saved {imageCount} different image{imageCount !== 1 ? 's' : ''} from {pageCount} page
+            {pageCount !== 1 ? 's' : ''}. An image used on several pages is saved once.
+            {failedCount > 0 && ` ${failedCount} could not be decoded and ${failedCount === 1 ? 'is' : 'are'} not in the ZIP.`}
           </p>
         )}
 
@@ -332,7 +265,7 @@ export default function ExtractImagesFromPDF({ tool, navigateTo }) {
         <ErrorCard title="Error" message={error} />
       ) : null}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}

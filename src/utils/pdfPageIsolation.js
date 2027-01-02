@@ -1,4 +1,5 @@
 import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
+import { sweepUnreachable } from './pdfMetadata.js';
 
 // Page-subset tools (Delete Pages, Split PDF, PDF Redaction) copy kept pages
 // with copyPages(), which copies a page's whole /Resources dictionary. When
@@ -99,24 +100,35 @@ export function pruneToPageTree(pdfDoc) {
     else if (obj instanceof PDFArray) cleanArray(obj);
   }
 
-  // Sweep: delete every object no longer reachable from the trailer.
-  const reached = new Set();
-  const visit = (v) => {
-    if (v instanceof PDFRef) {
-      if (reached.has(v.tag)) return;
-      reached.add(v.tag);
-      const target = ctx.lookup(v);
-      if (target !== undefined) visit(target);
-    } else if (v instanceof PDFStream) visit(v.dict);
-    else if (v instanceof PDFDict) for (const [, e] of v.entries()) visit(e);
-    else if (v instanceof PDFArray) for (const e of v.asArray()) visit(e);
-  };
-  for (const key of ['Root', 'Info', 'Encrypt']) if (ctx.trailerInfo[key]) visit(ctx.trailerInfo[key]);
-  let deleted = 0;
-  for (const [ref] of ctx.enumerateIndirectObjects()) {
-    if (!reached.has(ref.tag)) { ctx.delete(ref); deleted++; }
+  return sweepUnreachable(pdfDoc);
+}
+
+// pdf.js draws the preview, pdf-lib does the work, and the two can disagree
+// about a PDF built for the purpose: pdf.js follows the cross-reference table,
+// while pdf-lib scans the whole file and lets a later object replace an earlier
+// one with the same number. The page someone marks in the preview is then not
+// the page that gets redacted or removed (security audit 2026-10-22, C4).
+//
+// Two steps close that. rewriteForPreview() saves what pdf-lib read, so both
+// readers work from a file with one definition of every object. samePages()
+// then checks that both found the same page objects in the same order, which
+// still fails for a page tree only one of them accepts.
+export async function rewriteForPreview(pdfDoc) {
+  return pdfDoc.save({ updateFieldAppearances: false, addDefaultPage: false });
+}
+
+export const PAGE_MISMATCH_MESSAGE =
+  'This PDF is built in a way that could make the preview show different pages from the ones being processed, so this tool will not work on it. Open it in a PDF reader, print it to a new PDF, and use that copy.';
+
+export async function samePages(pdfDoc, pdfJsDoc) {
+  const pages = pdfDoc.getPages();
+  if (pages.length !== pdfJsDoc.numPages) return false;
+  for (let i = 0; i < pages.length; i++) {
+    const { ref } = await pdfJsDoc.getPage(i + 1);
+    const own = pages[i].ref;
+    if (!ref || ref.num !== own.objectNumber || ref.gen !== own.generationNumber) return false;
   }
-  return deleted;
+  return true;
 }
 
 // Post-save check: every /Type /Page object in the saved bytes must belong to

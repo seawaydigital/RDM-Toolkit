@@ -35,7 +35,8 @@ import { parseHash } from './utils/route';
 import { useRecentTools } from './hooks/useRecentTools';
 import { usePreferences } from './hooks/usePreferences';
 import { useUsageLog } from './hooks/useUsageLog';
-import { setDroppedFiles, hasPendingDroppedFiles, DROPPED_FILES_EVENT } from './utils/droppedFile';
+import { setDroppedFiles, hasPendingDroppedFiles, discardDroppedFilesUnlessFor, DROPPED_FILES_EVENT } from './utils/droppedFile';
+import { ANNOUNCE_EVENT } from './utils/announce';
 
 // Map file extensions to tool IDs for global drop routing
 const EXT_TO_TOOL = {
@@ -50,13 +51,31 @@ const EXT_TO_TOOL = {
   md: 'markdown-preview',
 };
 
-// PDF tool IDs — if already on one, stay on it for PDF drops
-const PDF_TOOLS = new Set([
+const PDF_TOOLS = [
   'merge-pdfs', 'split-pdf', 'compress-pdf', 'rotate-pages', 'reorder-pages',
   'add-page-numbers', 'sign-pdf', 'password-protect-pdf', 'remove-pdf-password',
   'extract-images-from-pdf', 'pdf-watermark', 'pdf-redaction', 'pdf-page-delete', 'pdf-to-images', 'add-cover-page',
-  'pdf-page-inspector', 'fillable-pdf-form',
+  'pdf-page-inspector', 'fillable-pdf-form', 'strip-file-metadata', 'to-markdown',
+];
+const IMAGE_TOOLS = [
+  'compress-image', 'resize-image', 'image-cropper', 'convert-image-format', 'strip-image-metadata', 'image-to-pdf',
+];
+const ANY_FILE_TOOLS = new Set([
+  'create-zip', 'file-size-analyser', 'sha256-hasher', 'checksum-verifier', 'magic-byte-checker', 'encoding-detector',
 ]);
+
+// Tools that stay open when a file of this type is dropped anywhere on the
+// page. Any other drop opens the tool in EXT_TO_TOOL.
+const STAY_ON = {
+  pdf: new Set(PDF_TOOLS),
+  jpg: new Set([...IMAGE_TOOLS, 'strip-file-metadata']),
+  jpeg: new Set([...IMAGE_TOOLS, 'strip-file-metadata']),
+  png: new Set([...IMAGE_TOOLS, 'strip-file-metadata']),
+  webp: new Set(IMAGE_TOOLS),
+  csv: new Set(['csv-encoding-fixer', 'csv-json-converter', 'data-anonymizer', 'to-markdown']),
+  json: new Set(['json-formatter', 'csv-json-converter', 'to-markdown']),
+  md: new Set(['markdown-preview', 'to-markdown']),
+};
 
 // Lazy-loaded tool components — Phase 2+ will populate these
 const toolComponents = {
@@ -114,6 +133,9 @@ const toolComponents = {
 };
 
 const TOOL_IDS = new Set(ALL_TOOLS.map(t => t.id));
+
+const focusMain = () =>
+  document.getElementById('main-content')?.focus({ preventScroll: true });
 
 // Parses "#<tool or page>?<params>". Task progress (?task=…&step=…) is
 // validated here so components can trust route.task.
@@ -208,6 +230,7 @@ function ToolErrorFallback({ onReset, onReportProblem, error }) {
           <button
             type="button"
             onClick={() => setShowDetail(v => !v)}
+            aria-expanded={showDetail}
             className="error-card-detail-toggle"
           >
             {showDetail ? 'Hide technical details' : 'Show technical details'}
@@ -257,6 +280,7 @@ export default function App() {
   const [feedbackContext, setFeedbackContext] = useState(null);
   const [tourOpen, setTourOpen] = useState(() => !hasDismissedTour());
   const [routeAnnouncement, setRouteAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const dragCounterRef = useRef(0);
   const { addRecentTool } = useRecentTools();
   const { logEvent, grantConsent, exportLog } = useUsageLog();
@@ -281,6 +305,7 @@ export default function App() {
   }, [buildFeedbackContext]);
 
   const closeFeedback = useCallback(() => setFeedbackContext(null), []);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
   // "Tell us" on a page's content-review line opens the feedback dialog.
   useEffect(() => {
@@ -302,10 +327,15 @@ export default function App() {
   useEffect(() => {
     function onHashChange() {
       const newRoute = getRouteFromHash();
+      discardDroppedFilesUnlessFor(newRoute.toolId);
       // A new route opens at the top. <main> is the scroll container, so
       // without this a footer link opens the next page at its bottom. Pages
       // that jump to an anchor (glossary ?term=) do so after they render.
       document.getElementById('main-content')?.scrollTo(0, 0);
+      // Move focus with the page, as a full page load would. Otherwise a link
+      // inside the old page takes focus with it when it unmounts, and a link in
+      // the sidebar leaves the reader in the sidebar (WCAG 2.4.3).
+      focusMain();
       setRoute(newRoute);
       setErrorResetKey(k => k + 1);
       // Track recently used tools on every navigation (sidebar clicks, hash changes, etc.)
@@ -331,6 +361,17 @@ export default function App() {
     setRouteAnnouncement(`${title || 'Home'}, page loaded`);
   }, [route]);
 
+  // Messages from tools ("file.pdf is ready to download") — see utils/announce.
+  // A trailing no-break space alternates so that the same message twice in a
+  // row is still a change, and is read again.
+  useEffect(() => {
+    function onAnnounce(e) {
+      setAnnouncement(prev => (prev === e.detail ? `${e.detail}\u00A0` : e.detail));
+    }
+    window.addEventListener(ANNOUNCE_EVENT, onAnnounce);
+    return () => window.removeEventListener(ANNOUNCE_EVENT, onAnnounce);
+  }, []);
+
   useEffect(() => {
     function onResize() {
       const mobile = window.innerWidth < 768;
@@ -349,18 +390,6 @@ export default function App() {
       return () => { document.body.style.overflow = prev; };
     }
   }, [isMobile, sidebarOpen]);
-
-  // Task 3 — Ctrl+K / Cmd+K opens search
-  useEffect(() => {
-    function onKeyDown(e) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent('rdm:open-search'));
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   // Task 4a — Global drag overlay visibility.
   //
@@ -421,12 +450,11 @@ export default function App() {
       const ext = file.name.split('.').pop().toLowerCase();
       let targetToolId = EXT_TO_TOOL[ext] || 'file-size-analyser';
 
-      // If dropping a PDF and already on a PDF tool, stay on current tool
-      if (ext === 'pdf' && PDF_TOOLS.has(currentToolId)) {
+      if (ANY_FILE_TOOLS.has(currentToolId) || STAY_ON[ext]?.has(currentToolId)) {
         targetToolId = currentToolId;
       }
 
-      setDroppedFiles(Array.from(files));
+      setDroppedFiles(Array.from(files), targetToolId);
 
       if (targetToolId === currentToolId) {
         // Already on the target tool: the hash does not change, so nothing
@@ -476,14 +504,27 @@ export default function App() {
 
   return (
     <div className="app-layout">
-      <a href="#main-content" className="skip-to-content">Skip to main content</a>
+      {/* The click is handled here: the hash is the router, so letting the
+          browser follow #main-content would open the home page instead. */}
+      <a
+        href="#main-content"
+        className="skip-to-content"
+        onClick={(e) => { e.preventDefault(); focusMain(); }}
+      >
+        Skip to main content
+      </a>
       <div role="status" aria-live="polite" aria-atomic="true" className="visually-hidden" id="route-announcer">
         {routeAnnouncement}
+      </div>
+      <div role="status" aria-live="polite" aria-atomic="true" className="visually-hidden" id="tool-announcer">
+        {announcement}
       </div>
       <Topbar
         onMenuToggle={() => setSidebarOpen(prev => !prev)}
         showMenuButton={isMobile}
+        menuOpen={isMobile && sidebarOpen}
         onLogoClick={goHome}
+        isHome={!currentToolId && !currentPage}
         currentPage={currentPage}
         onNavigate={navigateTo}
         onOpenFeedback={() => openFeedback(null)}
@@ -497,9 +538,10 @@ export default function App() {
           onBrowseModeChange={mode => setPref('browseMode', mode)}
           onNavigate={navigateTo}
           isOpen={isMobile ? sidebarOpen : true}
-          onClose={() => setSidebarOpen(false)}
+          isDrawer={isMobile}
+          onClose={closeSidebar}
         />
-        <MainContent>
+        <MainContent inert={isMobile && sidebarOpen}>
           {route.task && (
             <div className="workflow-bar-wrap">
               <WorkflowBar

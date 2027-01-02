@@ -1,4 +1,5 @@
 let _droppedFiles = null;
+let _droppedFor = null;
 
 /**
  * Fired on `window` when files are dropped onto a tool that is already open.
@@ -7,8 +8,18 @@ let _droppedFiles = null;
  */
 export const DROPPED_FILES_EVENT = 'rdm:files-dropped';
 
-export function setDroppedFiles(files) {
+export function setDroppedFiles(files, toolId = null) {
   _droppedFiles = files;
+  _droppedFor = toolId;
+}
+
+/**
+ * Forget files that were dropped for some other tool. App calls this on every
+ * route change, so a file nothing collected cannot turn up in a tool the person
+ * opens later.
+ */
+export function discardDroppedFilesUnlessFor(toolId) {
+  if (_droppedFor !== toolId) _droppedFiles = null;
 }
 
 /** True while files are waiting for a DropZone to collect them. */

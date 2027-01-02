@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
+import { announce } from '../../utils/announce';
 
 const DEFAULT_OPTIONS = {
   stripTrailing: true,
@@ -90,7 +91,6 @@ export default function WhitespaceCleaner({ tool }) {
   const [outputText, setOutputText] = useState('');
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [diffStats, setDiffStats] = useState(null);
-  const [copied, setCopied] = useState(false);
 
   const setOption = (key, value) => {
     setOptions(prev => {
@@ -109,26 +109,11 @@ export default function WhitespaceCleaner({ tool }) {
   const handleApply = useCallback(() => {
     const cleaned = cleanWhitespace(inputText, options);
     setOutputText(cleaned);
-    setDiffStats(computeDiffStats(inputText, cleaned));
+    const stats = computeDiffStats(inputText, cleaned);
+    setDiffStats(stats);
+    announce(`Done. ${stats.linesChanged} lines changed.`);
   }, [inputText, options]);
 
-  const handleCopy = useCallback(async () => {
-    if (!outputText) return;
-    try {
-      await navigator.clipboard.writeText(outputText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = outputText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [outputText]);
 
   const checkboxStyle = {
     display: 'flex',
@@ -159,7 +144,9 @@ export default function WhitespaceCleaner({ tool }) {
     <div>
       <InfoCard description="Clean up whitespace: strip trailing/leading spaces, remove or collapse blank lines, normalize line endings, and convert between tabs and spaces. All processing happens locally in your browser." />
 
+      <label className="text-tool-label" htmlFor="ws-text">Your text</label>
       <textarea
+        id="ws-text"
         className="text-tool-textarea text-tool-textarea--mono"
         value={inputText}
         onChange={e => { setInputText(e.target.value); setOutputText(''); setDiffStats(null); }}
@@ -176,7 +163,7 @@ export default function WhitespaceCleaner({ tool }) {
         padding: '16px',
         background: 'var(--bg-secondary)',
         borderRadius: '8px',
-        border: '1px solid var(--border-primary)',
+        border: '1px solid var(--border)',
       }}>
         <div style={sectionStyle}>
           <div style={sectionLabelStyle}>Whitespace</div>
@@ -237,7 +224,7 @@ export default function WhitespaceCleaner({ tool }) {
                 width: '55px',
                 padding: '4px 6px',
                 background: 'var(--bg-primary)',
-                border: '1px solid var(--border-primary)',
+                border: '1px solid var(--border)',
                 borderRadius: '4px',
                 color: 'var(--text-primary)',
                 fontSize: '0.8rem',
@@ -265,7 +252,7 @@ export default function WhitespaceCleaner({ tool }) {
           padding: '10px 16px',
           background: 'var(--bg-secondary)',
           borderRadius: '8px',
-          border: '1px solid var(--border-primary)',
+          border: '1px solid var(--border)',
           fontSize: '0.85rem',
           color: 'var(--text-secondary)',
         }}>
@@ -284,13 +271,11 @@ export default function WhitespaceCleaner({ tool }) {
       {outputText !== '' && (
         <div className="find-replace-output">
           <div className="find-replace-output-header">
-            <span className="find-replace-output-title">Cleaned Result</span>
-            <button className="text-tool-copy-btn" onClick={handleCopy}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <label className="find-replace-output-title" htmlFor="ws-output">Cleaned Result</label>
+            <CopyButton text={outputText} />
           </div>
           <textarea
+            id="ws-output"
             className="text-tool-textarea text-tool-textarea--mono"
             value={outputText}
             readOnly

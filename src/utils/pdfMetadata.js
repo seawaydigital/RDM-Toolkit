@@ -1,4 +1,4 @@
-import { PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFNumber } from '@cantoo/pdf-lib';
+import { PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString } from '@cantoo/pdf-lib';
 import { stripJpegMetadata } from './jpegMetadata.js';
 
 // Everything in a PDF, other than the visible page content, that can carry
@@ -76,6 +76,50 @@ export function removeEntry(ctx, dict, key) {
   return true;
 }
 
+/** Refs of every object the document cannot reach from its trailer. */
+function unreachableRefs(pdfDoc) {
+  const ctx = pdfDoc.context;
+  const reached = new Set();
+  const pending = ['Root', 'Info', 'Encrypt'].map((key) => ctx.trailerInfo[key]).filter(Boolean);
+  while (pending.length) {
+    const value = pending.pop();
+    if (value instanceof PDFRef) {
+      if (reached.has(value.tag)) continue;
+      reached.add(value.tag);
+      const target = ctx.lookup(value);
+      if (target !== undefined) pending.push(target);
+    } else if (value instanceof PDFStream) pending.push(value.dict);
+    else if (value instanceof PDFDict) pending.push(...value.values());
+    else if (value instanceof PDFArray) pending.push(...value.asArray());
+  }
+  return ctx.enumerateIndirectObjects().map(([ref]) => ref).filter((ref) => !reached.has(ref.tag));
+}
+
+/**
+ * Delete every object nothing refers to any more, and return how many there
+ * were. A PDF that was edited and saved again keeps the objects of the earlier
+ * version, an old Info dictionary or a replaced page among them.
+ */
+export function sweepUnreachable(pdfDoc) {
+  const refs = unreachableRefs(pdfDoc);
+  for (const ref of refs) pdfDoc.context.delete(ref);
+  return refs.length;
+}
+
+// Leftovers worth reporting: an old Info dictionary or XMP stream. Other
+// unreachable objects (cross-reference streams, stale form parts) say nothing.
+function hasEarlierMetadata(pdfDoc) {
+  return unreachableRefs(pdfDoc).some((ref) => {
+    const object = pdfDoc.context.lookup(ref);
+    if (object instanceof PDFStream) return object.dict.get(PDFName.of('Type')) === PDFName.of('Metadata');
+    return object instanceof PDFDict && !object.has(PDFName.of('Type'))
+      && ['Author', 'Title', 'Creator', 'Producer', 'Subject', 'Keywords'].some((key) => {
+        const value = object.get(PDFName.of(key));
+        return value instanceof PDFString || value instanceof PDFHexString;
+      });
+  });
+}
+
 /** Human-readable list of identity carriers present in a loaded document. */
 export function findPdfIdentityCarriers(pdfDoc) {
   const found = [];
@@ -97,6 +141,7 @@ export function findPdfIdentityCarriers(pdfDoc) {
   }
   if (photos) found.push(`photo metadata: EXIF/XMP/GPS (${plural(photos, 'image')})`);
   if (imageXmp) found.push(`image XMP (${plural(imageXmp, 'image')})`);
+  if (hasEarlierMetadata(pdfDoc)) found.push('metadata from an earlier saved version');
   return found;
 }
 
@@ -106,6 +151,7 @@ export function findPdfIdentityCarriers(pdfDoc) {
  */
 export function stripPdfIdentityMetadata(pdfDoc) {
   const removed = [];
+  const earlier = hasEarlierMetadata(pdfDoc);
 
   pdfDoc.setTitle('');
   pdfDoc.setAuthor('');
@@ -154,6 +200,9 @@ export function stripPdfIdentityMetadata(pdfDoc) {
   }
   if (photos) removed.push(`photo metadata: EXIF/XMP/GPS (${plural(photos, 'image')})`);
   if (imageXmp) removed.push(`image XMP (${plural(imageXmp, 'image')})`);
+
+  sweepUnreachable(pdfDoc);
+  if (earlier) removed.push('metadata from an earlier saved version');
 
   return removed;
 }

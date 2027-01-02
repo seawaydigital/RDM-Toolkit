@@ -33,10 +33,10 @@ const PAGE_SIZES = {
 
 const FIT_OPTIONS = [
   { value: 'fit', label: 'Fit to page (maintain aspect ratio)' },
-  { value: 'original', label: 'Original size (centered on page)' },
+  { value: 'original', label: 'Original size (centred on page)' },
 ];
 
-function SortableImageItem({ item, index, onRemove, previewSize }) {
+function SortableImageItem({ item, index, total, onRemove, previewSize }) {
   const {
     attributes,
     listeners,
@@ -57,18 +57,23 @@ function SortableImageItem({ item, index, onRemove, previewSize }) {
     border: '1px solid var(--border)',
     borderRadius: 'var(--radius-sm)',
     opacity: isDragging ? 0.8 : 1,
-    cursor: 'grab',
   };
 
   return (
-    <div ref={setNodeRef} style={style} {...attributes}>
-      <div {...listeners} style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex' }}>
+    <div ref={setNodeRef} style={style}>
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        aria-label={`Reorder ${item.file.name}, page ${index + 1} of ${total}: drag, or press Space and use the arrow keys`}
+        style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex', padding: 6, touchAction: 'none' }}
+      >
         <GripVertical size={16} />
-      </div>
+      </button>
       {item.thumbUrl && (
         <img
           src={item.thumbUrl}
-          alt={item.file.name}
+          alt=""
           style={{ width: previewSize / 2, height: previewSize / 2, objectFit: 'contain', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}
         />
       )}
@@ -118,32 +123,34 @@ export default function ImageToPDF({ tool }) {
   const handleFilesSelected = useCallback((files) => {
     setError(null);
 
-    const newItems = [];
+    // Each image keeps the slot it was chosen in; they finish decoding in any order.
+    const slots = files.map(() => null);
     let loaded = 0;
+    const settle = () => {
+      loaded += 1;
+      if (loaded < files.length) return;
+      const newItems = slots.filter(Boolean);
+      if (newItems.length > 0) setImages(prev => [...prev, ...newItems]);
+      const failed = files.filter((_, i) => !slots[i]).map(f => f.name);
+      if (failed.length > 0) setError(`Your browser could not open ${failed.join(', ')}.`);
+    };
 
-    files.forEach((file) => {
+    files.forEach((file, slot) => {
       const id = `img-${nextId++}`;
       const thumbUrl = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        newItems.push({
+        slots[slot] = {
           id,
           file,
           thumbUrl,
           dimensions: { width: img.naturalWidth, height: img.naturalHeight },
-        });
-        loaded++;
-        if (loaded === files.length) {
-          setImages(prev => [...prev, ...newItems]);
-        }
+        };
+        settle();
       };
       img.onerror = () => {
-        loaded++;
         URL.revokeObjectURL(thumbUrl);
-        if (loaded === files.length) {
-          if (newItems.length > 0) setImages(prev => [...prev, ...newItems]);
-          else setError('One or more images could not be loaded.');
-        }
+        settle();
       };
       img.src = thumbUrl;
     });
@@ -159,7 +166,7 @@ export default function ImageToPDF({ tool }) {
 
   const handleDragEnd = useCallback((event) => {
     const { active, over } = event;
-    if (active.id !== over?.id) {
+    if (over && active.id !== over.id) {
       setImages(prev => {
         const oldIndex = prev.findIndex(i => i.id === active.id);
         const newIndex = prev.findIndex(i => i.id === over.id);
@@ -332,6 +339,7 @@ export default function ImageToPDF({ tool }) {
                     key={item.id}
                     item={item}
                     index={index}
+                    total={images.length}
                     onRemove={handleRemoveImage}
                     previewSize={previewSize}
                   />
@@ -352,10 +360,11 @@ export default function ImageToPDF({ tool }) {
             gap: 'var(--space-md)',
           }}>
             <div>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+              <label htmlFor="i2p-page-size" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                 Page Size
               </label>
               <select
+                id="i2p-page-size"
                 value={pageSize}
                 onChange={e => setPageSize(e.target.value)}
                 style={selectStyle}
@@ -367,10 +376,11 @@ export default function ImageToPDF({ tool }) {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+              <label htmlFor="i2p-fit" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                 Image Sizing
               </label>
               <select
+                id="i2p-fit"
                 value={fitMode}
                 onChange={e => setFitMode(e.target.value)}
                 style={selectStyle}

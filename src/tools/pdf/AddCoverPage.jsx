@@ -1,6 +1,8 @@
 import { useState, useCallback } from 'react';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
+import { assertPrintable, wrapText } from '../../utils/pdfText';
+import { pageView } from '../../utils/pageView';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -42,7 +44,14 @@ function getMetaHex(bgHex) {
   return hexLuminance(bgHex) > 0.4 ? '#555555' : '#94A3B8';
 }
 
-const ACCENT_PRESETS = ['#00427A', '#FFC20E', '#10B981', '#EF4444', '#8B5CF6', '#0F172A'];
+const ACCENT_PRESETS = [
+  { value: '#00427A', name: 'Blue' },
+  { value: '#FFC20E', name: 'Gold' },
+  { value: '#10B981', name: 'Green' },
+  { value: '#EF4444', name: 'Red' },
+  { value: '#8B5CF6', name: 'Purple' },
+  { value: '#0F172A', name: 'Near black' },
+];
 
 async function buildCoverPdf(fields, options) {
   const { width, height, accentColor, bgColor, layout } = options;
@@ -64,127 +73,49 @@ async function buildCoverPdf(fields, options) {
 
   const metaItems = [author, department, institution, date].filter(Boolean);
 
-  if (layout === 'centered') {
-    // Top + bottom accent bars
+  assertPrintable(fontRegular, title, subtitle, ...metaItems);
+
+  const centred = layout === 'centered';
+  const left = centred ? 40 : 46;
+  const maxWidth = width - left - (centred ? 40 : 44);
+  // Draws wrapped text downwards from `y` and returns where the next line goes.
+  const draw = (text, y, { font, size, color, leading }) => {
+    for (const line of wrapText(font, text, size, maxWidth)) {
+      if (!line) { y -= size * 0.6; continue; }
+      const x = centred ? (width - font.widthOfTextAtSize(line, size)) / 2 : left;
+      page.drawText(line, { x, y, size, font, color });
+      y -= size * leading;
+    }
+    return y;
+  };
+
+  if (centred) {
     page.drawRectangle({ x: 0, y: height - 8, width, height: 8, color: accentRgb });
     page.drawRectangle({ x: 0, y: 0, width, height: 8, color: accentRgb });
-
-    // Title positioned at ~58% from bottom
-    let currentY = height * 0.58;
-
-    if (title) {
-      const titleSize = 26;
-      const lines = title.split('\n');
-      for (const line of lines) {
-        if (!line.trim()) { currentY -= titleSize * 0.6; continue; }
-        const textWidth = fontBold.widthOfTextAtSize(line, titleSize);
-        const x = Math.max(40, (width - textWidth) / 2);
-        page.drawText(line, { x, y: currentY, size: titleSize, font: fontBold, color: textRgb });
-        currentY -= titleSize * 1.4;
-      }
-      currentY -= 6;
-    }
-
-    if (subtitle) {
-      const subSize = 13;
-      const subWidth = fontRegular.widthOfTextAtSize(subtitle, subSize);
-      page.drawText(subtitle, {
-        x: Math.max(40, (width - subWidth) / 2),
-        y: currentY,
-        size: subSize,
-        font: fontRegular,
-        color: metaRgb,
-      });
-      currentY -= subSize * 1.4;
-    }
-
-    // Horizontal rule
-    const ruleY = currentY - 14;
-    const ruleWidth = width * 0.55;
-    page.drawLine({
-      start: { x: (width - ruleWidth) / 2, y: ruleY },
-      end: { x: (width + ruleWidth) / 2, y: ruleY },
-      thickness: 1,
-      color: accentRgb,
-    });
-
-    // Meta lines
-    let metaY = ruleY - 22;
-    const metaSize = 11;
-    for (const item of metaItems) {
-      const itemWidth = fontRegular.widthOfTextAtSize(item, metaSize);
-      page.drawText(item, {
-        x: Math.max(40, (width - itemWidth) / 2),
-        y: metaY,
-        size: metaSize,
-        font: fontRegular,
-        color: metaRgb,
-      });
-      metaY -= metaSize * 1.7;
-    }
   } else {
-    // Left-ruled layout
-    const barW = 10;
-    page.drawRectangle({ x: 0, y: 0, width: barW, height, color: accentRgb });
+    page.drawRectangle({ x: 0, y: 0, width: 10, height, color: accentRgb });
+  }
 
-    const leftMargin = barW + 36;
-    const maxTextWidth = width - leftMargin - 44;
-    let currentY = height * 0.58;
+  // A title that wraps starts higher, so that it stays clear of the lines below it.
+  const titleStyle = { font: fontBold, size: 26, color: textRgb, leading: 1.25 };
+  const titleLines = title ? wrapText(fontBold, title, 26, maxWidth).length : 0;
+  let y = Math.min(height - 70, height * 0.58 + Math.max(0, titleLines - 1) * 16);
+  if (title) y = draw(title, y, titleStyle) - 10;
+  if (subtitle) y = draw(subtitle, y, { font: fontRegular, size: 13, color: metaRgb, leading: 1.4 });
 
-    if (title) {
-      const titleSize = 26;
-      const lines = title.split('\n');
-      for (const line of lines) {
-        if (!line.trim()) { currentY -= titleSize * 0.6; continue; }
-        page.drawText(line, {
-          x: leftMargin,
-          y: currentY,
-          size: titleSize,
-          font: fontBold,
-          color: textRgb,
-          maxWidth: maxTextWidth,
-        });
-        currentY -= titleSize * 1.4;
-      }
-      currentY -= 6;
-    }
+  y -= 14;
+  const ruleWidth = centred ? width * 0.55 : maxWidth * 0.85;
+  const ruleX = centred ? (width - ruleWidth) / 2 : left;
+  page.drawLine({ start: { x: ruleX, y }, end: { x: ruleX + ruleWidth, y }, thickness: 1, color: accentRgb });
 
-    if (subtitle) {
-      const subSize = 13;
-      page.drawText(subtitle, {
-        x: leftMargin,
-        y: currentY,
-        size: subSize,
-        font: fontRegular,
-        color: metaRgb,
-        maxWidth: maxTextWidth,
-      });
-      currentY -= subSize * 1.4;
-    }
-
-    // Horizontal rule
-    const ruleY = currentY - 14;
-    const ruleWidth = maxTextWidth * 0.85;
-    page.drawLine({
-      start: { x: leftMargin, y: ruleY },
-      end: { x: leftMargin + ruleWidth, y: ruleY },
-      thickness: 1,
-      color: accentRgb,
-    });
-
-    let metaY = ruleY - 22;
-    const metaSize = 11;
-    for (const item of metaItems) {
-      page.drawText(item, {
-        x: leftMargin,
-        y: metaY,
-        size: metaSize,
-        font: fontRegular,
-        color: metaRgb,
-        maxWidth: maxTextWidth,
-      });
-      metaY -= metaSize * 1.7;
-    }
+  y -= 22;
+  for (const item of metaItems) {
+    y = draw(item, y, { font: fontRegular, size: 11, color: metaRgb, leading: 1.7 });
+  }
+  if (y < 12) {
+    const error = new Error('The text does not fit on one page. Shorten the title or the other lines.');
+    error.userMessage = error.message;
+    throw error;
   }
 
   return coverDoc;
@@ -248,8 +179,8 @@ export default function AddCoverPage({ tool, navigateTo }) {
       // Advisory form-field scan (copies bytes synchronously).
       pdfHasFormFields(uint8).then(setHasFormFields);
 
-      const firstPage = pdfDoc.getPages()[0];
-      const { width, height } = firstPage.getSize();
+      // The size a reader sees: a page stored sideways gets a cover turned the same way.
+      const { width, height } = pageView(pdfDoc.getPage(0));
       setPageSize({ width, height });
     } catch (e) {
       console.error('PDF load failed:', e);
@@ -291,8 +222,8 @@ export default function AddCoverPage({ tool, navigateTo }) {
         downloadUrl: url,
       });
     } catch (e) {
-      console.error('Cover page generation failed:', e);
-      setError('Something went wrong while generating the cover page. Please try again.');
+      if (!e?.userMessage) console.error('Cover page generation failed:', e);
+      setError(e?.userMessage || 'Something went wrong while generating the cover page. Please try again.');
     } finally {
       setProcessing(false);
     }
@@ -329,7 +260,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
       {encryptedError && <EncryptedPDFError onNavigate={navigateTo} />}
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}
@@ -357,7 +288,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
 
             {/* Cover page content */}
             <div className="acp-section">
-              <h3 className="acp-section-title">Cover Page Content</h3>
+              <h2 className="acp-section-title">Cover page content</h2>
 
               <label className="acp-label" htmlFor="acp-title">Title</label>
               <textarea
@@ -376,7 +307,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
                 id="acp-subtitle"
                 type="text"
                 className="acp-input"
-                placeholder="e.g. Doctoral Thesis — 2025"
+                placeholder="e.g. Doctoral thesis"
                 value={subtitle}
                 onChange={e => setSubtitle(e.target.value)}
               />
@@ -417,8 +348,8 @@ export default function AddCoverPage({ tool, navigateTo }) {
                 onChange={e => setInstitution(e.target.value)}
               />
 
-              <label className="acp-label">Date</label>
-              <div className="acp-date-row">
+              <span className="acp-label" id="acp-date-label">Date</span>
+              <div className="acp-date-row" role="radiogroup" aria-labelledby="acp-date-label">
                 <label className="acp-radio-label">
                   <input
                     type="radio"
@@ -441,6 +372,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
               {!useAutoDate && (
                 <input
                   type="date"
+                  aria-label="Date to print on the cover"
                   className="acp-input acp-date-input"
                   value={manualDate}
                   onChange={e => setManualDate(e.target.value)}
@@ -450,7 +382,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
 
             {/* Appearance */}
             <div className="acp-section">
-              <h3 className="acp-section-title">Appearance</h3>
+              <h2 className="acp-section-title">Appearance</h2>
 
               <div className="acp-appearance-row">
                 <div className="acp-appearance-group">
@@ -465,43 +397,47 @@ export default function AddCoverPage({ tool, navigateTo }) {
                     />
                     <span className="acp-color-hex">{accentColor.toUpperCase()}</span>
                   </div>
-                  <div className="acp-color-presets">
+                  <div className="acp-color-presets" role="group" aria-label="Ready-made accent colours">
                     {ACCENT_PRESETS.map(c => (
                       <button
-                        key={c}
-                        className={`acp-color-swatch${accentColor === c ? ' acp-color-swatch--active' : ''}`}
-                        style={{ background: c }}
-                        onClick={() => setAccentColor(c)}
-                        aria-label={`Set accent colour to ${c}`}
-                        title={c}
+                        key={c.value}
+                        className={`acp-color-swatch${accentColor === c.value ? ' acp-color-swatch--active' : ''}`}
+                        style={{ background: c.value }}
+                        onClick={() => setAccentColor(c.value)}
+                        aria-pressed={accentColor === c.value}
+                        aria-label={c.name}
+                        title={c.name}
                       />
                     ))}
                   </div>
                 </div>
 
                 <div className="acp-appearance-group">
-                  <label className="acp-label">Background</label>
-                  <div className="acp-bg-buttons">
+                  <span className="acp-label" id="acp-bg-label">Background</span>
+                  <div className="acp-bg-buttons" role="group" aria-labelledby="acp-bg-label">
                     <button
                       className={`acp-bg-btn${bgColor === '#FFFFFF' ? ' acp-bg-btn--active' : ''}`}
+                      aria-pressed={bgColor === '#FFFFFF'}
                       onClick={() => setBgColor('#FFFFFF')}
                     >
-                      ☀ White
+                      <span aria-hidden="true">☀</span> White
                     </button>
                     <button
                       className={`acp-bg-btn${bgColor === '#0A1628' ? ' acp-bg-btn--active' : ''}`}
+                      aria-pressed={bgColor === '#0A1628'}
                       onClick={() => setBgColor('#0A1628')}
                     >
-                      🌙 Dark
+                      <span aria-hidden="true">🌙</span> Dark
                     </button>
                   </div>
                 </div>
               </div>
 
-              <label className="acp-label" style={{ marginTop: 'var(--space-sm)' }}>Layout</label>
-              <div className="acp-layout-buttons">
+              <span className="acp-label" id="acp-layout-label" style={{ marginTop: 'var(--space-sm)' }}>Layout</span>
+              <div className="acp-layout-buttons" role="group" aria-labelledby="acp-layout-label">
                 <button
                   className={`acp-layout-btn${layout === 'centered' ? ' acp-layout-btn--active' : ''}`}
+                  aria-pressed={layout === 'centered'}
                   onClick={() => setLayout('centered')}
                 >
                   <span className="acp-layout-icon" aria-hidden="true">⠿</span>
@@ -509,6 +445,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
                 </button>
                 <button
                   className={`acp-layout-btn${layout === 'left-ruled' ? ' acp-layout-btn--active' : ''}`}
+                  aria-pressed={layout === 'left-ruled'}
                   onClick={() => setLayout('left-ruled')}
                 >
                   <span className="acp-layout-icon" aria-hidden="true">▋</span>
@@ -529,9 +466,11 @@ export default function AddCoverPage({ tool, navigateTo }) {
 
           {/* ── Right column: live preview ────────────────────────────────── */}
           <div className="acp-right">
-            <p className="acp-preview-label">Live Preview</p>
+            <p className="acp-preview-label" id="acp-preview-label">Live preview</p>
             <div
               className="acp-preview"
+              role="group"
+              aria-labelledby="acp-preview-label"
               style={{ background: bgColor, color: textColor }}
             >
               {layout === 'centered' ? (
@@ -540,7 +479,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
                   <div className="acp-preview-body acp-preview-body--centered">
                     {title
                       ? <p className="acp-preview-title">{title}</p>
-                      : <p className="acp-preview-title acp-preview-placeholder">Your Title Here</p>
+                      : <p className="acp-preview-title acp-preview-placeholder">Your title here</p>
                     }
                     {subtitle && (
                       <p className="acp-preview-subtitle" style={{ color: metaColor }}>{subtitle}</p>
@@ -563,7 +502,7 @@ export default function AddCoverPage({ tool, navigateTo }) {
                   <div className="acp-preview-body acp-preview-body--left">
                     {title
                       ? <p className="acp-preview-title">{title}</p>
-                      : <p className="acp-preview-title acp-preview-placeholder">Your Title Here</p>
+                      : <p className="acp-preview-title acp-preview-placeholder">Your title here</p>
                     }
                     {subtitle && (
                       <p className="acp-preview-subtitle" style={{ color: metaColor }}>{subtitle}</p>

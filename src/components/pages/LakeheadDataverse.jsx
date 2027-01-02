@@ -186,19 +186,19 @@ export default function LakeheadDataverse() {
           need to compare options.
         </p>
         <div className="lud-picker-wrap" tabIndex={0} role="region" aria-label="Repository comparison table">
-          <table className="lud-picker-table">
+          <table className="lud-picker-table" aria-label="LU Dataverse, FRDR and Zenodo compared">
             <thead>
               <tr>
-                <th></th>
-                <th className="lud-table-highlight">LU Dataverse (Borealis)</th>
-                <th>FRDR</th>
-                <th>Zenodo</th>
+                <td></td>
+                <th scope="col" className="lud-table-highlight">LU Dataverse (Borealis)</th>
+                <th scope="col">FRDR</th>
+                <th scope="col">Zenodo</th>
               </tr>
             </thead>
             <tbody>
               {PICKER_ROWS.map(row => (
                 <tr key={row.label}>
-                  <td>{row.label}</td>
+                  <th scope="row">{row.label}</th>
                   <td>{row.lu}</td>
                   <td>{row.frdr}</td>
                   <td>{row.zenodo}</td>

@@ -9,6 +9,8 @@ import { X } from 'lucide-react';
 import { formatFileSize } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
 import { stripImageMetadata } from '../../utils/imageUtils';
+import { findImageMetadata } from '../../utils/imageMetadata';
+import EncryptedPDFError from '../../components/ui/EncryptedPDFError';
 import { findPdfIdentityCarriers, stripPdfIdentityMetadata } from '../../utils/pdfMetadata';
 
 const ACCEPTED_MIMES = [
@@ -46,6 +48,7 @@ async function readPDFMetadata(bytes) {
     // fresh ModificationDate into the Info dictionary on load, which would make
     // the "After" table show values that are not actually in the file.
     const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+    if (pdfDoc.isEncrypted) return { locked: true };
     const carriers = findPdfIdentityCarriers(pdfDoc);
     return {
       title: pdfDoc.getTitle() || '',
@@ -63,6 +66,11 @@ async function readPDFMetadata(bytes) {
   }
 }
 
+async function readImageMetadata(blob) {
+  const { blocks } = findImageMetadata(await blob.arrayBuffer());
+  return { 'hidden data': blocks.join(', ') };
+}
+
 async function stripPDFMetadata(bytes) {
   const pdfDoc = await PDFDocument.load(bytes);
   const removed = stripPdfIdentityMetadata(pdfDoc);
@@ -74,19 +82,19 @@ function MetadataTable({ label, metadata }) {
   if (entries.length === 0) {
     return (
       <div className="metadata-table-section">
-        <h4 className="metadata-table-label">{label}</h4>
+        <h2 className="metadata-table-label">{label}</h2>
         <p className="metadata-table-empty">No metadata found.</p>
       </div>
     );
   }
   return (
     <div className="metadata-table-section">
-      <h4 className="metadata-table-label">{label}</h4>
-      <table className="metadata-table">
+      <h2 className="metadata-table-label">{label}</h2>
+      <table className="metadata-table" aria-label={label}>
         <tbody>
           {entries.map(([key, value]) => (
             <tr key={key}>
-              <td className="metadata-table-key">{key}</td>
+              <th scope="row" className="metadata-table-key">{key}</th>
               <td className="metadata-table-value">{value}</td>
             </tr>
           ))}
@@ -102,22 +110,29 @@ export default function StripFileMetadata({ tool, navigateTo }) {
   const [error, setError] = useState(null);
   const [beforeMetadata, setBeforeMetadata] = useState(null);
   const [result, setResult] = useState(null);
+  const [locked, setLocked] = useState(false);
 
   const handleFileSelected = useCallback(async ([selectedFile]) => {
     setError(null);
     setResult(null);
     setBeforeMetadata(null);
+    setLocked(false);
 
     try {
       if (isPDF(selectedFile)) {
         const bytes = await selectedFile.arrayBuffer();
         const meta = await readPDFMetadata(new Uint8Array(bytes));
-        if (meta) {
-          setBeforeMetadata(meta);
+        if (meta?.locked) {
+          setLocked(true);
+          return;
         }
+        if (!meta) {
+          setError('This PDF could not be read. It may be damaged.');
+          return;
+        }
+        setBeforeMetadata(meta);
       } else if (isImage(selectedFile)) {
-        // For images, we note EXIF may be present
-        setBeforeMetadata({ note: 'Image may contain EXIF/metadata (GPS, camera info, timestamps). Stripping will remove all hidden metadata by re-encoding through Canvas.' });
+        setBeforeMetadata(await readImageMetadata(selectedFile));
       }
       setFile(selectedFile);
     } catch {
@@ -151,12 +166,9 @@ export default function StripFileMetadata({ tool, navigateTo }) {
       const url = URL.createObjectURL(blob);
       const filename = buildOutputFilename(file.name, 'metadata-stripped', ext);
 
-      // Read after metadata for PDFs
-      let afterMetadata = null;
-      if (isPDF(file)) {
-        const afterBytes = await blob.arrayBuffer();
-        afterMetadata = await readPDFMetadata(new Uint8Array(afterBytes));
-      }
+      const afterMetadata = isPDF(file)
+        ? await readPDFMetadata(new Uint8Array(await blob.arrayBuffer()))
+        : await readImageMetadata(blob);
 
       setResult({
         filename,
@@ -195,26 +207,14 @@ export default function StripFileMetadata({ tool, navigateTo }) {
         <InfoCard description={tool.description} />
 
         <div className="metadata-comparison">
-          {beforeMetadata && !beforeMetadata.note && (
-            <MetadataTable label="Before (original)" metadata={beforeMetadata} />
-          )}
-          {result.afterMetadata && (
-            <MetadataTable label="After (stripped)" metadata={result.afterMetadata} />
-          )}
-          {beforeMetadata?.note && (
-            <div className="metadata-stripped-status">
-              <span className="metadata-stripped-badge metadata-stripped-badge--success">Metadata stripped</span>
-              <p className="metadata-stripped-note">Image re-encoded through Canvas API. All EXIF data has been removed.</p>
-            </div>
-          )}
-          {!beforeMetadata?.note && (
-            <div className="metadata-stripped-status">
-              <span className="metadata-stripped-badge metadata-stripped-badge--success">Metadata stripped</span>
-              {result.removed?.length > 0 && (
-                <p className="metadata-stripped-note">Removed: {result.removed.join(', ')}.</p>
-              )}
-            </div>
-          )}
+          {beforeMetadata && <MetadataTable label="Before (original)" metadata={beforeMetadata} />}
+          {result.afterMetadata && <MetadataTable label="After (stripped)" metadata={result.afterMetadata} />}
+          <div className="metadata-stripped-status">
+            <span className="metadata-stripped-badge metadata-stripped-badge--success">Metadata stripped</span>
+            {result.removed?.length > 0 && (
+              <p className="metadata-stripped-note">Removed: {result.removed.join(', ')}.</p>
+            )}
+          </div>
         </div>
 
         <ResultPanel
@@ -230,9 +230,10 @@ export default function StripFileMetadata({ tool, navigateTo }) {
 
   return (
     <div>
-      <InfoCard description="Remove hidden metadata from PDF and image files before sharing. Required before distributing documents externally under GDPR, PIPEDA, and PHIPA. Your file never leaves your browser." />
+      <InfoCard description={tool.description} />
 
       {error && <ErrorCard title="Error" message={error} />}
+      {locked && <EncryptedPDFError onNavigate={navigateTo} />}
 
       {!file && (
         <DropZone
@@ -249,7 +250,7 @@ export default function StripFileMetadata({ tool, navigateTo }) {
             <p className="strip-metadata-file-name">{file.name}</p>
             <p className="strip-metadata-file-size">{formatFileSize(file.size)}</p>
             <p className="strip-metadata-file-type">
-              {isPDF(file) ? 'PDF Document' : 'Image File'}
+              {isPDF(file) ? 'PDF document' : 'Image file'}
             </p>
             <button className="tool-file-remove" onClick={handleRemoveFile} aria-label="Remove file">
               <X size={14} />
@@ -257,13 +258,7 @@ export default function StripFileMetadata({ tool, navigateTo }) {
             </button>
           </div>
 
-          {beforeMetadata && !beforeMetadata.note && (
-            <MetadataTable label="Current metadata" metadata={beforeMetadata} />
-          )}
-
-          {beforeMetadata?.note && (
-            <p className="strip-metadata-note">{beforeMetadata.note}</p>
-          )}
+          {beforeMetadata && <MetadataTable label="Current metadata" metadata={beforeMetadata} />}
         </div>
       )}
 

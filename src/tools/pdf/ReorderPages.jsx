@@ -17,6 +17,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
+import ToggleGroup from '../../components/ui/ToggleGroup';
+import { announce } from '../../utils/announce';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -34,7 +36,7 @@ const DESCRIPTION =
 /* ------------------------------------------------------------------ */
 /*  Sortable thumbnail card                                           */
 /* ------------------------------------------------------------------ */
-function SortableCard({ id, originalPage, position, thumbUrl, selected, onSelect }) {
+function SortableCard({ id, originalPage, position, total, thumbUrl, selected, onSelect }) {
   const {
     attributes,
     listeners,
@@ -51,26 +53,31 @@ function SortableCard({ id, originalPage, position, thumbUrl, selected, onSelect
     zIndex: isDragging ? 10 : 'auto',
   };
 
-  function handleClick(e) {
-    onSelect(id, e.shiftKey);
-  }
-
   return (
     <div
       ref={setNodeRef}
       style={style}
       className={`reorder-card ${selected ? 'reorder-card--selected' : ''}`}
-      onClick={handleClick}
-      {...attributes}
-      {...listeners}
     >
-      {thumbUrl ? (
-        <img src={thumbUrl} alt={`Page ${originalPage}`} className="reorder-card-thumb" draggable={false} />
-      ) : (
-        <div className="reorder-card-placeholder">Loading...</div>
-      )}
-      <span className="reorder-card-badge-original">{originalPage}</span>
-      <span className="reorder-card-badge-position">{position}</span>
+      <button
+        type="button"
+        className="reorder-card-handle"
+        onClick={(e) => onSelect(id, e.shiftKey)}
+        {...attributes}
+        {...listeners}
+        aria-label={`Page ${originalPage}, now in position ${position} of ${total}`}
+      >
+        {thumbUrl ? (
+          <img src={thumbUrl} alt="" className="reorder-card-thumb" draggable={false} />
+        ) : (
+          <span className="reorder-card-placeholder">Loading...</span>
+        )}
+      </button>
+      <label className="reorder-card-select">
+        <input type="checkbox" checked={selected} onChange={() => onSelect(id, true)} />
+        Page {originalPage}
+      </label>
+      <span className="reorder-card-badge-position" aria-hidden="true">{position}</span>
     </div>
   );
 }
@@ -212,6 +219,21 @@ export default function ReorderPages({ tool, navigateTo }) {
     setSelectedIds(new Set());
   }
 
+  // Each selected page trades places with its neighbour, as a block when the
+  // selected pages are side by side.
+  function moveSelectedBy(step) {
+    const next = [...order];
+    const from = step < 0 ? 0 : next.length - 1;
+    for (let i = from; i >= 0 && i < next.length; i -= step) {
+      const to = i + step;
+      if (!selectedIds.has(next[i]) || to < 0 || to >= next.length || selectedIds.has(next[to])) continue;
+      [next[i], next[to]] = [next[to], next[i]];
+    }
+    setOrder(next);
+    setManualInput(next.map((id) => pageNum(id)).join(', '));
+    announce(next.flatMap((id, i) => (selectedIds.has(id) ? [`Page ${pageNum(id)} is now in position ${i + 1}`] : [])).join('. '));
+  }
+
   function moveSelectedToFront() {
     if (selectedIds.size === 0) return;
     setOrder((prev) => {
@@ -287,6 +309,7 @@ export default function ReorderPages({ tool, navigateTo }) {
       .map(Number);
     if (nums.length !== pageCount) return;
     setOrder(nums.map((n) => `page-${n}`));
+    announce(`New order applied: ${nums.join(', ')}.`);
     setSelectedIds(new Set());
   }
 
@@ -367,7 +390,7 @@ export default function ReorderPages({ tool, navigateTo }) {
       {encryptedError && <EncryptedPDFError onNavigate={navigateTo} />}
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}
@@ -395,20 +418,12 @@ export default function ReorderPages({ tool, navigateTo }) {
           </div>
 
           {/* Mode toggle */}
-          <div className="reorder-mode-tabs">
-            <button
-              className={`reorder-mode-tab ${inputMode === 'drag' ? 'reorder-mode-tab--active' : ''}`}
-              onClick={() => setInputMode('drag')}
-            >
-              Drag to Reorder
-            </button>
-            <button
-              className={`reorder-mode-tab ${inputMode === 'manual' ? 'reorder-mode-tab--active' : ''}`}
-              onClick={() => setInputMode('manual')}
-            >
-              Type Page Order
-            </button>
-          </div>
+          <ToggleGroup
+            label="How to set the order"
+            value={inputMode}
+            onChange={setInputMode}
+            options={[{ value: 'drag', label: 'Arrange pages' }, { value: 'manual', label: 'Type page order' }]}
+          />
 
           {inputMode === 'drag' && (
             <>
@@ -416,6 +431,8 @@ export default function ReorderPages({ tool, navigateTo }) {
               <div className="reorder-toolbar">
                 <button className="reorder-toolbar-btn" onClick={resetOrder}>Reset to Original Order</button>
                 <button className="reorder-toolbar-btn" onClick={reverseOrder}>Reverse All Pages</button>
+                <button className="reorder-toolbar-btn" onClick={() => moveSelectedBy(-1)} disabled={selectedIds.size === 0}>Move Selected Earlier</button>
+                <button className="reorder-toolbar-btn" onClick={() => moveSelectedBy(1)} disabled={selectedIds.size === 0}>Move Selected Later</button>
                 <button
                   className="reorder-toolbar-btn"
                   onClick={moveSelectedToFront}
@@ -431,7 +448,7 @@ export default function ReorderPages({ tool, navigateTo }) {
                   Move Selected to Back
                 </button>
               </div>
-              <p className="reorder-hint">Shift-click to select multiple pages.</p>
+              <p className="reorder-hint">Drag a page to move it. You can also tick pages and use the buttons above, or type the order.</p>
 
               {/* Zoom + Grid */}
               <div className="zoom-controls">
@@ -456,6 +473,7 @@ export default function ReorderPages({ tool, navigateTo }) {
                         id={id}
                         originalPage={pageNum(id)}
                         position={idx + 1}
+                        total={order.length}
                         thumbUrl={thumbnails[pageNum(id)]}
                         selected={selectedIds.has(id)}
                         onSelect={handleSelect}
@@ -469,16 +487,19 @@ export default function ReorderPages({ tool, navigateTo }) {
 
           {inputMode === 'manual' && (
             <div className="reorder-manual">
-              <label className="reorder-manual-label">
+              <label className="reorder-manual-label" htmlFor="reorder-manual">
                 Enter page order (comma-separated, e.g. "3, 1, 2, 5, 4"):
               </label>
               <textarea
+                id="reorder-manual"
                 className="reorder-manual-input"
+                aria-invalid={manualError ? true : undefined}
+                aria-describedby={manualError ? 'reorder-manual-error' : undefined}
                 value={manualInput}
                 onChange={handleManualChange}
                 rows={3}
               />
-              {manualError && <p className="reorder-manual-error">{manualError}</p>}
+              {manualError && <p id="reorder-manual-error" role="status" className="reorder-manual-error">{manualError}</p>}
               <button
                 className="reorder-toolbar-btn"
                 onClick={applyManualOrder}

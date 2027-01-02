@@ -223,10 +223,11 @@ export default function CompressImage({ tool }) {
             gap: 'var(--space-md)',
           }}>
             <div>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+              <label htmlFor="ci-quality" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                 Quality: {quality}%
               </label>
               <input
+                id="ci-quality"
                 type="range"
                 min={1}
                 max={100}
@@ -237,10 +238,11 @@ export default function CompressImage({ tool }) {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+              <label htmlFor="ci-max-width" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                 Max Width
               </label>
               <select
+                id="ci-max-width"
                 value={maxWidth ?? ''}
                 onChange={e => setMaxWidth(e.target.value ? Number(e.target.value) : null)}
                 style={{

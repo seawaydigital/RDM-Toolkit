@@ -572,7 +572,7 @@ export default function TriAgencyPolicy() {
           the part of this site that helps you answer it.
         </p>
         <div className="lud-picker-wrap" tabIndex={0} role="region" aria-label="DMP sections and where to find help">
-          <table className="lud-picker-table tap-crosswalk">
+          <table className="lud-picker-table tap-crosswalk" aria-label="What to write in each section of a DMP">
             <thead>
               <tr>
                 <th scope="col">DMP section</th>

@@ -2,6 +2,8 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Upload } from 'lucide-react';
 import { validateFile } from '../../utils/fileValidation';
 import { getDroppedFiles, DROPPED_FILES_EVENT } from '../../utils/droppedFile';
+import { announce } from '../../utils/announce';
+import { useKeepFocus } from '../../hooks/useKeepFocus';
 
 /**
  * Format the accept string into a human-readable label.
@@ -29,6 +31,8 @@ export default function DropZone({
   const [warning, setWarning] = useState(null);
   const [loadingSample, setLoadingSample] = useState(false);
   const inputRef = useRef(null);
+  const wrapperRef = useRef(null);
+  useKeepFocus(wrapperRef);
 
   const processFiles = useCallback((fileList) => {
     setError(null);
@@ -56,11 +60,14 @@ export default function DropZone({
       if (warnings.length > 0) {
         setWarning(warnings[0]);
       }
-      if (valid.length > 0) {
-        onFilesSelected(multiple ? valid : [valid[0]]);
-      }
+      if (valid.length > 0) deliver(multiple ? valid : [valid[0]]);
     } else {
-      onFilesSelected(multiple ? files : [files[0]]);
+      deliver(multiple ? files : [files[0]]);
+    }
+
+    function deliver(chosen) {
+      announce(chosen.length === 1 ? `${chosen[0].name} selected.` : `${chosen.length} files selected.`);
+      onFilesSelected(chosen);
     }
   }, [validationConfig, multiple, onFilesSelected]);
 
@@ -140,12 +147,11 @@ export default function DropZone({
     return null;
   })();
 
-  const ariaLabel = label ?? (formattedTypes
-    ? `Drop a ${formattedTypes} file here or click to browse`
-    : 'Drop a file here or click to browse');
+  // "or click to browse" has its own line below, so it is cut from the label.
+  const visibleLabel = (label ?? 'Drop your file here').replace(/\s+or click to browse$/, '');
 
   return (
-    <div className="dropzone-wrapper">
+    <div className="dropzone-wrapper" ref={wrapperRef}>
       <div
         className={`dropzone ${isDragOver ? 'dropzone--active' : ''}`}
         onDragOver={handleDragOver}
@@ -155,12 +161,11 @@ export default function DropZone({
         onKeyDown={handleKeyDown}
         role="button"
         tabIndex={0}
-        aria-label={ariaLabel}
       >
         <Upload size={36} className="dropzone-icon" />
 
-        <p className="dropzone-label dropzone-label--desktop">Drop your file here</p>
-        <p className="dropzone-label dropzone-label--mobile">Tap to choose a file</p>
+        <p className="dropzone-label dropzone-label--desktop">{visibleLabel}</p>
+        <p className="dropzone-label dropzone-label--mobile">Tap to choose {multiple ? 'files' : 'a file'}</p>
 
         {formattedTypes && (
           <p className="dropzone-sublabel">Supports {formattedTypes} files</p>

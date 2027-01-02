@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
+import { PDFDocument, StandardFonts, rgb, degrees } from '@cantoo/pdf-lib';
 import InfoCard from '../../components/ui/InfoCard';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
@@ -11,6 +11,8 @@ import { PDF_VALIDATION, validatePDFHeader } from '../../utils/fileValidation';
 import { buildOutputFilename } from '../../utils/filename';
 import { renderPageThumbnail, loadPdfDocument, loadPdfLibDocument, pdfHasFormFields, destroyPdfDocument } from '../../utils/pdfThumbnails';
 import { FormFieldsNotice } from '../../components/ui/ToolCaveats';
+import { NumberField } from '../../components/ui/PositionFields';
+import { pageView } from '../../utils/pageView';
 
 const DESCRIPTION =
   'Embeds page numbers directly into the PDF at a position and style you choose. Essential for finalising reports, theses, or formal submissions.';
@@ -92,28 +94,17 @@ export default function AddPageNumbers({ tool, navigateTo }) {
         const num = startNumber + idx;
         const text = String(num);
         const textWidth = font.widthOfTextAtSize(text, fontSize);
-        const { width: pageWidth, height: pageHeight } = page.getSize();
-
-        let x, y;
-        switch (position) {
-          case 'bottom-right':
-            x = pageWidth - 50;
-            y = 30;
-            break;
-          case 'top-right':
-            x = pageWidth - 50;
-            y = pageHeight - 30;
-            break;
-          case 'bottom-centre':
-          default:
-            x = pageWidth / 2 - textWidth / 2;
-            y = 30;
-            break;
-        }
+        const view = pageView(page);
+        const atRight = view.width - 36 - textWidth;
+        const spot = {
+          'bottom-right': [atRight, 30],
+          'top-right': [atRight, view.height - 30],
+          'bottom-centre': [view.width / 2 - textWidth / 2, 30],
+        }[position];
 
         page.drawText(text, {
-          x,
-          y,
+          ...view.toPage(...spot),
+          rotate: degrees(view.rotation),
           size: fontSize,
           font,
           color: rgb(0, 0, 0),
@@ -175,7 +166,7 @@ export default function AddPageNumbers({ tool, navigateTo }) {
       {encryptedError && <EncryptedPDFError onNavigate={navigateTo} />}
       {error && <ErrorCard title="Error" message={error} />}
 
-      {!file && !encryptedError && (
+      {!file && (
         <DropZone
           accept=".pdf"
           validationConfig={PDF_VALIDATION}
@@ -210,8 +201,8 @@ export default function AddPageNumbers({ tool, navigateTo }) {
 
           {/* Options */}
           <div className="pagenumber-options">
-            <div className="pagenumber-option-group">
-              <label className="pagenumber-label">Position</label>
+            <div className="pagenumber-option-group" role="radiogroup" aria-labelledby="pagenumber-position">
+              <span className="pagenumber-label" id="pagenumber-position">Position</span>
               <div className="pagenumber-radios">
                 {POSITIONS.map((pos) => (
                   <label key={pos.value} className="pagenumber-radio">
@@ -229,14 +220,12 @@ export default function AddPageNumbers({ tool, navigateTo }) {
             </div>
 
             <div className="pagenumber-option-group">
-              <label className="pagenumber-label" htmlFor="start-number">Starting Number</label>
-              <input
-                id="start-number"
-                type="number"
-                className="pagenumber-number-input"
+              <NumberField
+                label="Starting number"
                 value={startNumber}
                 min={1}
-                onChange={(e) => setStartNumber(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                max={99999}
+                onChange={(n) => setStartNumber(Math.round(n))}
               />
             </div>
 

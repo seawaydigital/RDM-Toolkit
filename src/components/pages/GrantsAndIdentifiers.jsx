@@ -45,7 +45,7 @@ const IDENTIFIERS = [
     color: '#FFC20E',
     description: 'A DOI (Digital Object Identifier) makes a dataset citable, discoverable, and permanent, so your paper can link to the data that supports it.',
     bullets: [
-      <>Depositing to <a href={INSTITUTION.dataverseUrl} target="_blank" rel="noopener noreferrer">{INSTITUTION.shortName} Dataverse</a> on Borealis mints a DOI automatically — no extra step</>,
+      <>Depositing to <a href={INSTITUTION.dataverseUrl} target="_blank" rel="noopener noreferrer">{INSTITUTION.shortName}’s Borealis collection</a> mints a DOI automatically — no extra step</>,
       'Borealis DOIs come from DataCite, the registry behind most research-data DOIs, through the DataCite Canada consortium',
       'Zenodo and FRDR also mint DOIs on deposit',
       'Cite the dataset DOI in your paper\u2019s Data Availability statement',

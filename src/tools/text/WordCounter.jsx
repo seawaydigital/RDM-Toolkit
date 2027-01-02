@@ -61,7 +61,9 @@ export default function WordCounter({ tool }) {
         </div>
       </div>
 
+      <label className="text-tool-label" htmlFor="wc-text">Your text</label>
       <textarea
+        id="wc-text"
         className="text-tool-textarea"
         value={text}
         onChange={e => setText(e.target.value)}

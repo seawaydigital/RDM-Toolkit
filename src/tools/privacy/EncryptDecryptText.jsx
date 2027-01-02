@@ -1,14 +1,16 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Lock, Unlock, Copy, Check } from 'lucide-react';
+import { Lock, Unlock } from 'lucide-react';
 import zxcvbn from 'zxcvbn';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import ActionButton from '../../components/ui/ActionButton';
 import ErrorCard from '../../components/ui/ErrorCard';
 import { encryptText, decryptText } from '../../utils/crypto';
+import { announce } from '../../utils/announce';
 
 const STRENGTH_CONFIG = [
-  { label: 'Very Weak', color: 'var(--accent-red)' },
-  { label: 'Weak',      color: 'var(--accent-red)' },
+  { label: 'Very Weak', color: 'var(--text-danger)' },
+  { label: 'Weak',      color: 'var(--text-danger)' },
   { label: 'Fair',      color: 'var(--accent-amber)' },
   { label: 'Strong',    color: 'var(--accent-cyan)' },
   { label: 'Very Strong', color: 'var(--accent-green)' },
@@ -29,7 +31,6 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
   const [output, setOutput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [copied, setCopied] = useState(false);
 
   const strength = useMemo(() => getPasswordStrength(password), [password]);
 
@@ -42,6 +43,7 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
     try {
       const encrypted = await encryptText(inputText, password);
       setOutput(encrypted);
+      announce('Encrypted. The result is below.');
     } catch (e) {
       setError(e.message || 'Encryption failed. Please try again.');
     } finally {
@@ -58,19 +60,13 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
     try {
       const decrypted = await decryptText(inputText.trim(), password);
       setOutput(decrypted);
+      announce('Decrypted. The text is below.');
     } catch {
       setError('Decryption failed. Check that the password and encrypted text are correct.');
     } finally {
       setLoading(false);
     }
   }, [inputText, password]);
-
-  const handleCopyOutput = useCallback(() => {
-    navigator.clipboard.writeText(output).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [output]);
 
   const handleClear = useCallback(() => {
     setInputText('');
@@ -86,9 +82,10 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
       {error && <ErrorCard title="Error" message={error} />}
 
       {/* Mode toggle */}
-      <div className="split-tabs">
+      <div className="split-tabs" role="group" aria-label="Mode">
         <button
           className={`split-tab ${mode === 'encrypt' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'encrypt'}
           onClick={() => { setMode('encrypt'); handleClear(); }}
         >
           <Lock size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
@@ -96,6 +93,7 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
         </button>
         <button
           className={`split-tab ${mode === 'decrypt' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'decrypt'}
           onClick={() => { setMode('decrypt'); handleClear(); }}
         >
           <Unlock size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
@@ -129,7 +127,7 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
           type="password"
           className="encrypt-password-input"
           value={password}
-          onChange={e => setPassword(e.target.value)}
+          onChange={e => { setPassword(e.target.value); setOutput(''); }}
           placeholder={mode === 'encrypt' ? 'Enter a strong password...' : 'Enter the password used for encryption...'}
           autoComplete="off"
         />
@@ -172,15 +170,12 @@ export default function EncryptDecryptText({ tool, navigateTo }) {
       {output && (
         <div className="encrypt-output-section">
           <div className="encrypt-output-header">
-            <label className="encrypt-label">
+            <h2 className="encrypt-label">
               {mode === 'encrypt' ? 'Encrypted output (Base64):' : 'Decrypted text:'}
-            </label>
-            <button className="hash-copy-btn" onClick={handleCopyOutput}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            </h2>
+            <CopyButton className="hash-copy-btn" text={output} />
           </div>
-          <pre className="encrypt-output-text">{output}</pre>
+          <pre className="encrypt-output-text" tabIndex={0} role="region" aria-label={mode === 'encrypt' ? 'Encrypted output' : 'Decrypted text'}>{output}</pre>
 
           <button className="result-panel-startover" onClick={handleClear} style={{ marginTop: 'var(--space-md)' }}>
             Clear & Start Over

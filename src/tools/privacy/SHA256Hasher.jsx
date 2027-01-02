@@ -1,22 +1,15 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check, FileText, Type, RotateCcw } from 'lucide-react';
+import { Check, FileText, Type, RotateCcw } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ErrorCard from '../../components/ui/ErrorCard';
 import { ANY_FILE_VALIDATION, formatFileSize } from '../../utils/fileValidation';
 import { hashFile } from '../../utils/crypto';
+import { announce } from '../../utils/announce';
 
 function HashResultRow({ filename, size, hash }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(hash).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [hash]);
-
   return (
     <div className="hash-result-row">
       <div className="hash-result-file">
@@ -26,10 +19,7 @@ function HashResultRow({ filename, size, hash }) {
       </div>
       <div className="hash-result-hash-row">
         <code className="hash-result-hash">{hash}</code>
-        <button className="hash-copy-btn" onClick={handleCopy} title="Copy hash">
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <CopyButton className="hash-copy-btn" text={hash} what={`hash for ${filename}`} />
       </div>
     </div>
   );
@@ -64,6 +54,7 @@ export default function SHA256Hasher({ tool, navigateTo }) {
         hashes.push({ filename: file.name, size: file.size, hash });
       }
       setResults(hashes);
+      announce(`${hashes.length} ${algorithm} hash${hashes.length !== 1 ? 'es' : ''} generated.`);
     } catch (e) {
       setError(e.message || 'Failed to compute hash. Please try again.');
     } finally {
@@ -85,6 +76,7 @@ export default function SHA256Hasher({ tool, navigateTo }) {
         .map(b => b.toString(16).padStart(2, '0'))
         .join('');
       setResults([{ filename: 'Text input', size: null, hash }]);
+      announce(`${algorithm} hash generated.`);
     } catch (e) {
       setError(e.message || 'Failed to compute hash.');
     } finally {
@@ -111,9 +103,10 @@ export default function SHA256Hasher({ tool, navigateTo }) {
       {error && <ErrorCard title="Error" message={error} />}
 
       {/* Mode toggle */}
-      <div className="split-tabs">
+      <div className="split-tabs" role="group" aria-label="What to hash">
         <button
           className={`split-tab ${mode === 'file' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'file'}
           onClick={() => { setMode('file'); handleStartOver(); }}
         >
           <FileText size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
@@ -121,6 +114,7 @@ export default function SHA256Hasher({ tool, navigateTo }) {
         </button>
         <button
           className={`split-tab ${mode === 'text' ? 'split-tab--active' : ''}`}
+          aria-pressed={mode === 'text'}
           onClick={() => { setMode('text'); handleStartOver(); }}
         >
           <Type size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
@@ -185,7 +179,9 @@ export default function SHA256Hasher({ tool, navigateTo }) {
       {/* Text mode */}
       {mode === 'text' && results.length === 0 && (
         <>
+          <label className="text-tool-label" htmlFor="hash-text">Text to hash</label>
           <textarea
+            id="hash-text"
             className="text-tool-textarea"
             value={textInput}
             onChange={e => setTextInput(e.target.value)}
@@ -205,7 +201,7 @@ export default function SHA256Hasher({ tool, navigateTo }) {
       {/* Results */}
       {results.length > 0 && (
         <div className="hash-results">
-          <h3 className="hash-results-title">{algorithm} Hash{results.length > 1 ? 'es' : ''}</h3>
+          <h2 className="hash-results-title">{algorithm} Hash{results.length > 1 ? 'es' : ''}</h2>
           {results.map((r, i) => (
             <HashResultRow
               key={i}
@@ -215,10 +211,11 @@ export default function SHA256Hasher({ tool, navigateTo }) {
             />
           ))}
 
-          {/* Compare mode */}
-          <div className="hash-compare-section">
-            <label className="hash-compare-label">Verify against expected hash:</label>
+          {/* Compare mode: one expected hash can only be checked against one file */}
+          {results.length === 1 && <div className="hash-compare-section">
+            <label className="hash-compare-label" htmlFor="hash-expected">Verify against expected hash:</label>
             <input
+              id="hash-expected"
               type="text"
               className="hash-compare-input"
               value={compareHash}
@@ -226,16 +223,16 @@ export default function SHA256Hasher({ tool, navigateTo }) {
               placeholder="Paste expected hash here to compare..."
               spellCheck={false}
             />
-            {compareResult !== null && (
+            <div role="status">{compareResult !== null && (
               <div className={`hash-compare-result ${compareResult ? 'hash-compare-result--match' : 'hash-compare-result--mismatch'}`}>
                 {compareResult ? (
                   <><Check size={16} /> Hashes match — file integrity verified.</>
                 ) : (
-                  <><span style={{ color: 'var(--accent-red)' }}>Hashes do not match.</span> The file may have been modified.</>
+                  <><span style={{ color: 'var(--text-danger)' }}>Hashes do not match.</span> The file may have been modified.</>
                 )}
               </div>
-            )}
-          </div>
+            )}</div>
+          </div>}
 
           <button className="result-panel-startover" onClick={handleStartOver} style={{ marginTop: 'var(--space-lg)' }}>
             <RotateCcw size={16} />

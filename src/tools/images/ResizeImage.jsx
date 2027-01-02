@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import InfoCard from '../../components/ui/InfoCard';
+import ToggleGroup from '../../components/ui/ToggleGroup';
 import DropZone from '../../components/ui/DropZone';
 import ActionButton from '../../components/ui/ActionButton';
 import ResultPanel from '../../components/ui/ResultPanel';
@@ -227,38 +228,12 @@ export default function ResizeImage({ tool }) {
             flexDirection: 'column',
             gap: 'var(--space-md)',
           }}>
-            <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
-              <button
-                onClick={() => setMode('pixels')}
-                style={{
-                  flex: 1,
-                  padding: 'var(--space-sm) var(--space-md)',
-                  background: mode === 'pixels' ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                  color: mode === 'pixels' ? '#fff' : 'var(--text-secondary)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  cursor: 'pointer',
-                  fontSize: 13,
-                }}
-              >
-                Pixel Dimensions
-              </button>
-              <button
-                onClick={() => setMode('percentage')}
-                style={{
-                  flex: 1,
-                  padding: 'var(--space-sm) var(--space-md)',
-                  background: mode === 'percentage' ? 'var(--accent-cyan)' : 'var(--bg-tertiary)',
-                  color: mode === 'percentage' ? '#fff' : 'var(--text-secondary)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  cursor: 'pointer',
-                  fontSize: 13,
-                }}
-              >
-                Percentage Scale
-              </button>
-            </div>
+            <ToggleGroup
+              label="Resize by"
+              value={mode}
+              onChange={setMode}
+              options={[{ value: 'pixels', label: 'Pixel dimensions' }, { value: 'percentage', label: 'Percentage' }]}
+            />
 
             {mode === 'pixels' ? (
               <>
@@ -273,10 +248,11 @@ export default function ResizeImage({ tool }) {
 
                 <div style={{ display: 'flex', gap: 'var(--space-md)', alignItems: 'center' }}>
                   <div style={{ flex: 1 }}>
-                    <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+                    <label htmlFor="ri-width" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                       Width (px)
                     </label>
                     <input
+                id="ri-width"
                       type="number"
                       min={1}
                       value={targetWidth}
@@ -286,10 +262,11 @@ export default function ResizeImage({ tool }) {
                   </div>
                   <span style={{ color: 'var(--text-muted)', fontSize: 18, paddingTop: 20 }}>{'\u00D7'}</span>
                   <div style={{ flex: 1 }}>
-                    <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+                    <label htmlFor="ri-height" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                       Height (px)
                     </label>
                     <input
+                id="ri-height"
                       type="number"
                       min={1}
                       value={targetHeight}
@@ -301,10 +278,11 @@ export default function ResizeImage({ tool }) {
               </>
             ) : (
               <div>
-                <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
+                <label htmlFor="ri-scale" style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 'var(--space-xs)' }}>
                   Scale: {percentage}%
                 </label>
                 <input
+                id="ri-scale"
                   type="range"
                   min={1}
                   max={500}

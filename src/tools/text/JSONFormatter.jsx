@@ -1,7 +1,10 @@
 import { useState, useCallback } from 'react';
-import { Copy, Check } from 'lucide-react';
+import CopyButton from '../../components/ui/CopyButton';
 import InfoCard from '../../components/ui/InfoCard';
 import ErrorCard from '../../components/ui/ErrorCard';
+import { inexactJsonNumbers } from '../../utils/csvParse';
+import { announce } from '../../utils/announce';
+import { useDroppedTextFile } from '../../hooks/useDroppedTextFile';
 
 function syntaxHighlight(json) {
   // Returns an array of React elements with syntax coloring
@@ -56,22 +59,47 @@ function syntaxHighlight(json) {
   });
 }
 
+// JSON.parse rounds numbers longer than about 15 digits without an error, so
+// formatting a file could quietly change a record number. Refuse instead.
+function parseExactly(text) {
+  const parsed = JSON.parse(text);
+  const inexact = inexactJsonNumbers(text);
+  if (inexact.length > 0) {
+    throw new RangeError(`This JSON contains the number ${inexact[0]}, which is too long for a browser to hold exactly. Formatting would change its digits. Put it in quotation marks to keep it as text.`);
+  }
+  return parsed;
+}
+
+function jsonErrorText(e) {
+  return e instanceof RangeError ? e.message : `Invalid JSON: ${e.message}`;
+}
+
 export default function JSONFormatter({ tool }) {
   const [inputText, setInputText] = useState('');
   const [outputText, setOutputText] = useState('');
   const [indentSize, setIndentSize] = useState(2);
   const [error, setError] = useState(null);
-  const [copied, setCopied] = useState(false);
   const [highlighted, setHighlighted] = useState(null);
+
+  useDroppedTextFile((text, file) => {
+    setOutputText('');
+    setHighlighted(null);
+    setError(text === null ? `Could not read ${file.name}.` : null);
+    if (text !== null) {
+      setInputText(text);
+      announce(`${file.name} loaded.`);
+    }
+  });
 
   const handleFormat = useCallback(() => {
     setError(null);
     try {
-      const parsed = JSON.parse(inputText);
+      const parsed = parseExactly(inputText);
       const indent = indentSize === 0 ? '\t' : indentSize;
       const formatted = JSON.stringify(parsed, null, indent);
       setOutputText(formatted);
       setHighlighted(syntaxHighlight(formatted));
+      announce('Formatted. The result is below.');
     } catch (e) {
       const lineMatch = e.message.match(/position (\d+)/);
       let lineNum = null;
@@ -82,7 +110,7 @@ export default function JSONFormatter({ tool }) {
       }
       setError(lineNum
         ? `Invalid JSON at line ${lineNum}: ${e.message}`
-        : `Invalid JSON: ${e.message}`);
+        : jsonErrorText(e));
       setOutputText('');
       setHighlighted(null);
     }
@@ -91,12 +119,13 @@ export default function JSONFormatter({ tool }) {
   const handleMinify = useCallback(() => {
     setError(null);
     try {
-      const parsed = JSON.parse(inputText);
+      const parsed = parseExactly(inputText);
       const minified = JSON.stringify(parsed);
       setOutputText(minified);
       setHighlighted(syntaxHighlight(minified));
+      announce('Minified. The result is below.');
     } catch (e) {
-      setError(`Invalid JSON: ${e.message}`);
+      setError(jsonErrorText(e));
       setOutputText('');
       setHighlighted(null);
     }
@@ -110,6 +139,7 @@ export default function JSONFormatter({ tool }) {
       JSON.parse(inputText);
       setError(null);
       setOutputText('__valid__');
+      announce('Valid JSON.');
     } catch (e) {
       const lineMatch = e.message.match(/position (\d+)/);
       let lineNum = null;
@@ -120,27 +150,10 @@ export default function JSONFormatter({ tool }) {
       }
       setError(lineNum
         ? `Invalid JSON at line ${lineNum}: ${e.message}`
-        : `Invalid JSON: ${e.message}`);
+        : jsonErrorText(e));
     }
   }, [inputText]);
 
-  const handleCopy = useCallback(async () => {
-    if (!outputText || outputText === '__valid__') return;
-    try {
-      await navigator.clipboard.writeText(outputText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = outputText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [outputText]);
 
   return (
     <div>
@@ -154,7 +167,9 @@ export default function JSONFormatter({ tool }) {
         </div>
       )}
 
+      <label className="text-tool-label" htmlFor="json-text">Your JSON</label>
       <textarea
+        id="json-text"
         className="text-tool-textarea text-tool-textarea--mono"
         value={inputText}
         onChange={e => { setInputText(e.target.value); setOutputText(''); setHighlighted(null); setError(null); }}
@@ -209,12 +224,9 @@ export default function JSONFormatter({ tool }) {
         <div className="find-replace-output">
           <div className="find-replace-output-header">
             <span className="find-replace-output-title">Result</span>
-            <button className="text-tool-copy-btn" onClick={handleCopy}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <CopyButton text={outputText} />
           </div>
-          <div className="json-formatter-output">
+          <div className="json-formatter-output" tabIndex={0} role="region" aria-label="Formatted JSON">
             {highlighted}
           </div>
         </div>
